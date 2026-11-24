@@ -4,7 +4,7 @@
  * view controller, like the popup's buttons do.
  *
  * `play()` opens a popup window (no tabs, toolbar or bookmarks bar) and starts the
- * playlist there; the page's next play() reuses that window while it's open. Every other
+ * playlist there, each entry's video maximized to fill it (`maximize: false` to not); the page's next play() reuses that window while it's open. Every other
  * call goes to the page's player (runs.ts). Popup bounds the viewer sets by moving or
  * resizing the window are remembered for the next one (KEYS.apiWindow).
  *
@@ -127,7 +127,13 @@ async function play(controller: number, args: unknown[]): Promise<ApiRunState & 
   const tabId = await startPlaylist(
     resolved.id,
     options.index,
-    { tv: options.tv, shuffle: options.shuffle ?? compiled.shuffle, loop: options.loop ?? compiled.loop },
+    {
+      tv: options.tv,
+      shuffle: options.shuffle ?? compiled.shuffle,
+      loop: options.loop ?? compiled.loop,
+      // A popup is a TV of its own: the video fills it, unless asked not to.
+      maximize: options.maximize ?? popup,
+    },
     { tabId: reuse, popup: popup ? { ...bounds, focused: options.focused } : null },
   );
   await saveRuns({ ...(await loadRuns()), [tabId]: { controller, popup, startedAt: Date.now() } });

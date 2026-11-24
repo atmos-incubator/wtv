@@ -15,19 +15,20 @@ describe('play options', () => {
   it('defaults to a focused popup with the playlist’s own shuffle / loop', () => {
     expect(parsePlayOptions(undefined)).toEqual(DEFAULT_PLAY_OPTIONS);
     expect(parsePlayOptions({})).toEqual(DEFAULT_PLAY_OPTIONS);
-    expect(DEFAULT_PLAY_OPTIONS).toMatchObject({ window: 'popup', focused: true, shuffle: null, loop: null, tv: false, index: null });
+    expect(DEFAULT_PLAY_OPTIONS).toMatchObject({ window: 'popup', focused: true, shuffle: null, loop: null, tv: false, maximize: null, index: null });
   });
 
   it('takes every option', () => {
     expect(
-      parsePlayOptions({ index: 2, shuffle: true, loop: false, tv: true, window: 'tab', width: 800.4, height: 450, left: -10, top: 20, focused: false }),
-    ).toEqual({ index: 2, shuffle: true, loop: false, tv: true, window: 'tab', bounds: { width: 800, height: 450, left: -10, top: 20 }, focused: false });
+      parsePlayOptions({ index: 2, shuffle: true, loop: false, tv: true, maximize: false, window: 'tab', width: 800.4, height: 450, left: -10, top: 20, focused: false }),
+    ).toEqual({ index: 2, shuffle: true, loop: false, tv: true, maximize: false, window: 'tab', bounds: { width: 800, height: 450, left: -10, top: 20 }, focused: false });
   });
 
   it('says what’s wrong', () => {
     expect(parsePlayOptions('x')).toBe('options must be an object');
     expect(parsePlayOptions({ shufle: true })).toBe('unknown option: shufle');
     expect(parsePlayOptions({ shuffle: 'yes' })).toBe('shuffle must be true or false');
+    expect(parsePlayOptions({ maximize: 'yes' })).toBe('maximize must be true or false');
     expect(parsePlayOptions({ index: 1.5 })).toMatch(/^index/);
     expect(parsePlayOptions({ index: -1 })).toMatch(/^index/);
     expect(parsePlayOptions({ window: 'fullscreen' })).toMatch(/^window/);

@@ -61,7 +61,7 @@ import { browser } from 'wxt/browser';
 import { browserAreas } from '../browser-storage';
 import { isWebUrl } from '../permissions';
 import { KEYS } from '../storage';
-import { setTvMode, watchingFullView } from '../view/controller';
+import { setMaximized, setTvMode, watchingFullView } from '../view/controller';
 import { compilePlaylist, isPageView, parsePlaylist, type ViewMode } from './format';
 import { withEntryVolume } from './volume-edit';
 import { withWtvHash } from './hash';
@@ -291,10 +291,13 @@ async function openPlayer(target: StartTarget): Promise<number> {
   return tab.id;
 }
 
+/** `maximize`: keep each entry's video maximized (true), or stop (false); missing: as the tab is. */
+type StartOptions = { tv: boolean; shuffle: boolean; loop: boolean; maximize?: boolean };
+
 async function start(
   playlistId: string,
   from: number | null,
-  options: { tv: boolean; shuffle: boolean; loop: boolean },
+  options: StartOptions,
   target: StartTarget = {},
 ): Promise<number> {
   const playlist = getBuiltinPlaylist(playlistId) ?? (await getPlaylist(browserAreas().local, playlistId));
@@ -335,6 +338,8 @@ async function start(
   await put(tabId, state);
   await recordPlay(playlistId).catch((err: unknown) => console.warn('[wtv] could not record the play:', err));
   if (options.tv) await setTvMode(tabId, true);
+  // Before the first page: it maximizes once its video is up (VIEW_READY), like every next one.
+  if (options.maximize !== undefined) await setMaximized(tabId, options.maximize);
   await goTo(tabId, state, index);
   return tabId;
 }
@@ -343,7 +348,7 @@ async function start(
 export function startPlaylist(
   playlistId: string,
   from: number | null,
-  options: { tv: boolean; shuffle: boolean; loop: boolean },
+  options: StartOptions,
   target: StartTarget = {},
 ): Promise<number> {
   return serial(() => start(playlistId, from, options, target));

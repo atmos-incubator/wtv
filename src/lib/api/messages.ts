@@ -90,6 +90,8 @@ export interface ApiPlayOptions {
   shuffle: boolean | null;
   loop: boolean | null;
   tv: boolean;
+  /** Maximize each entry's video in its window. null: yes in a popup, no in a tab. */
+  maximize: boolean | null;
   /** `popup`: a window of its own with no tabs, toolbar or bookmarks bar. `tab`: a new tab. */
   window: 'popup' | 'tab';
   bounds: WindowBounds;
@@ -102,12 +104,13 @@ export const DEFAULT_PLAY_OPTIONS: Readonly<ApiPlayOptions> = Object.freeze({
   shuffle: null,
   loop: null,
   tv: false,
+  maximize: null,
   window: 'popup',
   bounds: {},
   focused: true,
 });
 
-const PLAY_OPTION_KEYS = ['index', 'shuffle', 'loop', 'tv', 'window', 'width', 'height', 'left', 'top', 'focused'] as const;
+const PLAY_OPTION_KEYS = ['index', 'shuffle', 'loop', 'tv', 'maximize', 'window', 'width', 'height', 'left', 'top', 'focused'] as const;
 /** Smallest popup window Chrome is asked for. */
 export const MIN_WINDOW = 200;
 const MAX_COORD = 100_000;
@@ -120,7 +123,7 @@ export function parsePlayOptions(raw: unknown): ApiPlayOptions | string {
   if (unknown.length > 0) return `unknown option${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`;
 
   const out: ApiPlayOptions = { ...DEFAULT_PLAY_OPTIONS, bounds: {} };
-  for (const key of ['shuffle', 'loop', 'tv', 'focused'] as const) {
+  for (const key of ['shuffle', 'loop', 'tv', 'maximize', 'focused'] as const) {
     const v = raw[key];
     if (v === undefined) continue;
     if (typeof v !== 'boolean') return `${key} must be true or false`;

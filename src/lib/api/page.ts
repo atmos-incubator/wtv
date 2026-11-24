@@ -112,7 +112,7 @@ export function installPageApi(win: Window = window): void {
   const api = Object.freeze({
     version: API_VERSION,
     ready,
-    /** A playlist by name or id; options: index, shuffle, loop, tv, window ('popup' | 'tab'), width, height, left, top, focused. */
+    /** A playlist by name or id; options: index, shuffle, loop, tv, maximize (default: on in a popup), window ('popup' | 'tab'), width, height, left, top, focused. */
     play: (playlist: string, options?: object) => call('play', [playlist, ...optional(options)]),
     pause: () => call('pause', []),
     resume: () => call('resume', []),
