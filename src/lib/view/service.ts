@@ -35,7 +35,7 @@ import {
   type FrameCandidate,
   type ViewOp,
 } from './messages';
-import { togglePlayback } from './playback';
+import { setPlayback, togglePlayback } from './playback';
 
 /** postMessage key, child frame → parent: `{ [FRAME_MSG]: token }`. */
 const FRAME_MSG = 'wtv-view-frame';
@@ -256,6 +256,11 @@ export function startViewService(ctx: ContentScriptContext, agent: MediaAgent, a
         break;
       case 'play-pause':
         togglePlayback(agent);
+        sendResponse(true);
+        break;
+      case 'play':
+      case 'pause':
+        setPlayback(agent, msg.op === 'play');
         sendResponse(true);
         break;
       case 'skip':

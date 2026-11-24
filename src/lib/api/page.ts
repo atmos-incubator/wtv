@@ -1,0 +1,148 @@
+/**
+ * `window.wtv`, the page API (MAIN world, API sites only: see sites.ts). Calls go to the
+ * relay in the isolated world over postMessage (protocol.ts), and from there to the
+ * background (api/controller.ts). Every method returns a promise; failures reject with an
+ * Error whose message says what's wrong.
+ *
+ *   if (window.wtv) {
+ *     await wtv.play('Meditation', { shuffle: true });
+ *     wtv.on('state', (s) => render(s));   // also a `wtv:state` event on window
+ *   }
+ *
+ * `wtv.ready` settles once the relay has answered; calls made before that wait for it.
+ * The `wtv:ready` window event fires then too.
+ */
+import { API_VERSION, PAGE_TAG, isApiEvent, parsePageMessage, type ApiEventName, type ApiMethod, type PageMessage } from './protocol';
+
+/** play() opens a window and starts the run before it answers. */
+const CALL_TIMEOUT_MS = 15_000;
+/** How long a call waits for a relay to say ready. */
+const READY_TIMEOUT_MS = 5_000;
+
+type Listener = (detail: unknown) => void;
+
+interface Pending {
+  relay: string;
+  resolve: (v: unknown) => void;
+  reject: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export function installPageApi(win: Window = window): void {
+  if ('wtv' in win) return; // Another Wtv build got here first (or this one, injected again).
+
+  let relay: string | null = null;
+  let nextId = 1;
+  const pending = new Map<number, Pending>();
+  const listeners = new Map<ApiEventName, Set<Listener>>();
+  let markReady: () => void = () => undefined;
+  const ready = new Promise<void>((resolve) => (markReady = resolve));
+
+  const post = (msg: PageMessage) => win.postMessage(msg, '*');
+
+  function whenReady(): Promise<void> {
+    if (relay) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('Wtv isn’t answering on this page. Is it enabled? Reloading the page may help.')),
+        READY_TIMEOUT_MS,
+      );
+      void ready.then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+
+  async function call(method: ApiMethod, args: unknown[]): Promise<unknown> {
+    await whenReady();
+    const to = relay!;
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`wtv.${method}() got no answer`));
+      }, CALL_TIMEOUT_MS);
+      pending.set(id, { relay: to, resolve, reject, timer });
+      post({ tag: PAGE_TAG, kind: 'call', relay: to, id, method, args });
+    });
+  }
+
+  function emit(name: ApiEventName, detail: unknown): void {
+    for (const fn of [...(listeners.get(name) ?? [])]) {
+      try {
+        fn(detail);
+      } catch (err) {
+        console.error(`[wtv] a "${name}" listener threw:`, err);
+      }
+    }
+    win.dispatchEvent(new CustomEvent(`wtv:${name}`, { detail }));
+  }
+
+  win.addEventListener('message', (e: MessageEvent) => {
+    if (e.source !== win) return;
+    const msg = parsePageMessage(e.data);
+    if (!msg) return;
+    switch (msg.kind) {
+      case 'ready': {
+        const first = relay === null;
+        relay = msg.relay; // The newest relay: an older one may belong to a Wtv since reloaded.
+        if (first) {
+          markReady();
+          win.dispatchEvent(new CustomEvent('wtv:ready'));
+        }
+        return;
+      }
+      case 'result': {
+        const p = pending.get(msg.id);
+        if (!p || p.relay !== msg.relay) return;
+        pending.delete(msg.id);
+        clearTimeout(p.timer);
+        if (msg.ok) p.resolve(msg.value);
+        else p.reject(new Error(msg.error));
+        return;
+      }
+      case 'event':
+        if (msg.relay === relay) emit(msg.name, msg.detail);
+        return;
+    }
+  });
+
+  const optional = (v: unknown) => (v === undefined ? [] : [v]);
+  const api = Object.freeze({
+    version: API_VERSION,
+    ready,
+    /** A playlist by name or id; options: index, shuffle, loop, tv, window ('popup' | 'tab'), width, height, left, top, focused. */
+    play: (playlist: string, options?: object) => call('play', [playlist, ...optional(options)]),
+    pause: () => call('pause', []),
+    resume: () => call('resume', []),
+    toggle: () => call('toggle', []),
+    next: () => call('next', []),
+    previous: () => call('previous', []),
+    /** Stop the playlist; the window stays on the page it was showing. */
+    stop: () => call('stop', []),
+    /** Stop the playlist and close its window. */
+    close: () => call('close', []),
+    /** Maximize the video in its window (and keep doing so for the next entries). */
+    maximize: () => call('maximize', []),
+    restore: () => call('restore', []),
+    /** TV mode: the window fullscreen and the video maximized. */
+    tv: (on?: boolean) => call('tv', optional(on)),
+    mute: (on?: boolean) => call('mute', optional(on)),
+    focus: () => call('focus', []),
+    state: () => call('state', []),
+    playlists: () => call('playlists', []),
+    on(name: ApiEventName, fn: Listener): () => void {
+      if (!isApiEvent(name) || typeof fn !== 'function') throw new TypeError('wtv.on(name, fn): name is "state"');
+      let set = listeners.get(name);
+      if (!set) listeners.set(name, (set = new Set()));
+      set.add(fn);
+      return () => api.off(name, fn);
+    },
+    off(name: ApiEventName, fn: Listener): void {
+      listeners.get(name)?.delete(fn);
+    },
+  });
+  Object.defineProperty(win, 'wtv', { value: api, enumerable: true, configurable: false, writable: false });
+  post({ tag: PAGE_TAG, kind: 'hello' });
+}

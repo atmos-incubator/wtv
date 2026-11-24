@@ -53,6 +53,31 @@
         </form>
         <ul id="test-result" class="result" aria-live="polite"></ul>
       </section>
+
+      <section aria-labelledby="api-heading">
+        <h2 id="api-heading">Page API</h2>
+        <p class="note">
+          Pages on these sites get <code>window.wtv</code>, to play your playlists in a window of their own
+          and control them. Add a site from the Wtv popup on one of its pages: <em>Let this page control Wtv</em>.
+          A site covers all its ports (<code>localhost</code> is any local server).
+        </p>
+        <ul id="api-sites" class="groups"></ul>
+        <pre class="tree">if (window.wtv) {
+  await wtv.play('Meditation', { shuffle: true });  // name or id
+  wtv.pause(); wtv.resume(); wtv.toggle();
+  wtv.next(); wtv.previous();
+  wtv.maximize(); wtv.restore(); wtv.tv(true); wtv.mute(true);
+  wtv.focus(); wtv.stop(); wtv.close();
+  await wtv.state();      // null when nothing plays
+  await wtv.playlists();  // [{ id, name, builtin, entries }]
+  wtv.on('state', (s) => …);  // also window 'wtv:state'
+}</pre>
+        <p class="note">
+          <code>play()</code> options: <code>index</code> (from 0), <code>shuffle</code>, <code>loop</code>,
+          <code>tv</code>, <code>window</code> (<code>'popup'</code> or <code>'tab'</code>), <code>width</code>,
+          <code>height</code>, <code>left</code>, <code>top</code>, <code>focused</code>.
+        </p>
+      </section>
     </main>
     <script type="module" src="./main.ts"></script>
   </body>

@@ -44,6 +44,12 @@ export const KEYS = {
   tvMode: 'wtv.tvMode',
   /** Record<tabId, true> (session): tabs the user maximized; a playlist's next entries maximize too. */
   maximizeKept: 'wtv.maximizeKept',
+  /** string[] (local): hosts whose pages get the page API, `window.wtv` (src/lib/api/sites.ts). */
+  apiSites: 'wtv.apiSites',
+  /** Record<playerTabId, ApiRun> (session): playlists a page started through the API, and which page. */
+  apiRuns: 'wtv.apiRuns',
+  /** WindowBounds (local): where the API's last player popup was, for the next one. */
+  apiWindow: 'wtv.apiWindow',
 } as const;
 
 export async function readKey<T>(area: KVArea, key: string, fallback: T): Promise<T> {

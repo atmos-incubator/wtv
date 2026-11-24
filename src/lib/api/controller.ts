@@ -1,0 +1,284 @@
+/**
+ * Background side of the page API (`window.wtv`, see page.ts). Calls come from the relay
+ * in the top frame of an API site's page (sites.ts) and drive the playlist runner and the
+ * view controller, like the popup's buttons do.
+ *
+ * `play()` opens a popup window (no tabs, toolbar or bookmarks bar) and starts the
+ * playlist there; the page's next play() reuses that window while it's open. Every other
+ * call goes to the page's player (runs.ts). Popup bounds the viewer sets by moving or
+ * resizing the window are remembered for the next one (KEYS.apiWindow).
+ *
+ * Site access: Wtv only sees a video end where it has host access, and asking for it
+ * needs a click in one of Wtv's own pages, which a page's call isn't. So play() never
+ * asks: it reports the sites it lacks (`missingAccess`), which play without end
+ * detection (use next()). Pressing Play once on the playlists page grants them.
+ *
+ * Events: the runner's state (storage.session) changing for a player tab → `state` with
+ * the new ApiRunState (null: finished, stopped, or the window closed) to the page.
+ */
+import { browser } from 'wxt/browser';
+import { browserAreas } from '../browser-storage';
+import { BUILTIN_PLAYLISTS, getBuiltinPlaylist } from '../playlist/builtin-bundle';
+import { compilePlaylist, parsePlaylist } from '../playlist/format';
+import { entryAccess } from '../playlist/play';
+import { runnerSummary, startPlaylist, stepPlaylist, summarize, type RunnerState } from '../playlist/runner';
+import { getPlaylist, listPlaylists } from '../playlist/store';
+import { loadOverrideStore } from '../sites/override-store';
+import { KEYS } from '../storage';
+import { playerViewState, setMaximized, setMuted, setPlaying, setTvMode, togglePlaying } from '../view/controller';
+import {
+  API_EVENT,
+  parseApiCall,
+  parsePlayOptions,
+  parseSwitch,
+  parseWindowBounds,
+  type ApiEvent,
+  type ApiPlaylistInfo,
+  type ApiResult,
+  type ApiRunState,
+  type ApiState,
+  type WindowBounds,
+} from './messages';
+import type { ApiMethod } from './protocol';
+import { resolvePlaylist, type PlaylistRef } from './resolve';
+import { parseApiRuns, pickPlayer, runState, withoutTab, type ApiRuns } from './runs';
+import { isApiSiteUrl, parseApiSites } from './sites';
+
+/** A first popup's size, before the viewer has moved or resized one. */
+const DEFAULT_POPUP = { width: 960, height: 600 } as const;
+
+const local = () => browserAreas().local;
+
+async function loadRuns(): Promise<ApiRuns> {
+  return parseApiRuns((await browser.storage.session.get(KEYS.apiRuns))[KEYS.apiRuns]);
+}
+
+async function saveRuns(runs: ApiRuns): Promise<void> {
+  await browser.storage.session.set({ [KEYS.apiRuns]: runs });
+}
+
+/** Tabs with a playlist (the runner's store). */
+async function playingTabs(): Promise<number[]> {
+  const raw = (await browser.storage.session.get(KEYS.runner))[KEYS.runner];
+  return typeof raw === 'object' && raw !== null ? Object.keys(raw).map(Number) : [];
+}
+
+async function openTabs(ids: readonly number[]): Promise<Set<number>> {
+  const open = await Promise.all(ids.map((id) => browser.tabs.get(id).then(() => true, () => false)));
+  return new Set(ids.filter((_, i) => open[i]));
+}
+
+async function playerFor(controller: number): Promise<number | null> {
+  const [runs, playing] = await Promise.all([loadRuns(), playingTabs()]);
+  const open = await openTabs([...Object.keys(runs).map(Number), ...playing]);
+  return pickPlayer(runs, controller, open, playing);
+}
+
+async function requirePlayer(controller: number): Promise<number> {
+  const tab = await playerFor(controller);
+  if (tab === null) throw new Error('nothing is playing (start a playlist with wtv.play())');
+  return tab;
+}
+
+async function allPlaylists(): Promise<(PlaylistRef & { text: string })[]> {
+  const own = await listPlaylists(local());
+  return [
+    ...own.map((p) => ({ id: p.id, name: p.name, builtin: false, text: p.text })),
+    ...BUILTIN_PLAYLISTS.map((p) => ({ id: p.id, name: p.name, builtin: true, text: p.text })),
+  ];
+}
+
+async function runStateOf(tabId: number): Promise<ApiRunState | null> {
+  const summary = await runnerSummary(tabId);
+  if (!summary) return null;
+  const tab = await browser.tabs.get(tabId).catch(() => null);
+  return tab ? runState(summary, tabId, tab.windowId) : null;
+}
+
+async function play(controller: number, args: unknown[]): Promise<ApiRunState & { missingAccess: string[] }> {
+  const options = parsePlayOptions(args[1]);
+  if (typeof options === 'string') throw new Error(`play(): ${options}`);
+  const resolved = resolvePlaylist(args[0], await allPlaylists());
+  if (!resolved.ok) throw new Error(resolved.error);
+
+  const playlist = getBuiltinPlaylist(resolved.id) ?? (await getPlaylist(local(), resolved.id));
+  if (!playlist) throw new Error(`no playlist ${resolved.id}`);
+  const compiled = compilePlaylist(parsePlaylist(playlist.text));
+  if (compiled.entries.length === 0) throw new Error(`"${playlist.name}" has no entries`);
+  if (options.index !== null && options.index >= compiled.entries.length) {
+    throw new Error(`"${playlist.name}" has ${compiled.entries.length} entries (index is from 0)`);
+  }
+
+  const overrides = await loadOverrideStore(local()).catch(() => ({}));
+  const { origins } = entryAccess(compiled.entries, overrides);
+  const granted = await Promise.all(origins.map((o) => browser.permissions.contains({ origins: [o] }).catch(() => false)));
+  const missingAccess = origins.filter((_, i) => !granted[i]);
+
+  // The page's open player of the same kind plays it instead of a new window.
+  const runs = await loadRuns();
+  const popup = options.window === 'popup';
+  const reusable = Object.entries(runs)
+    .filter(([, r]) => r.controller === controller && r.popup === popup)
+    .sort(([, a], [, b]) => b.startedAt - a.startedAt)
+    .map(([tab]) => Number(tab));
+  const reuse = [...(await openTabs(reusable))][0] ?? null;
+  const bounds: WindowBounds = { ...DEFAULT_POPUP, ...parseWindowBounds((await local().get(KEYS.apiWindow))[KEYS.apiWindow]), ...options.bounds };
+
+  const tabId = await startPlaylist(
+    resolved.id,
+    options.index,
+    { tv: options.tv, shuffle: options.shuffle ?? compiled.shuffle, loop: options.loop ?? compiled.loop },
+    { tabId: reuse, popup: popup ? { ...bounds, focused: options.focused } : null },
+  );
+  await saveRuns({ ...(await loadRuns()), [tabId]: { controller, popup, startedAt: Date.now() } });
+  const state = await runStateOf(tabId);
+  if (!state) throw new Error(`"${playlist.name}" stopped as it started`);
+  return { ...state, missingAccess };
+}
+
+async function state(controller: number): Promise<ApiState | null> {
+  const tab = await playerFor(controller);
+  const run = tab === null ? null : await runStateOf(tab);
+  if (!run) return null;
+  return { ...run, ...(await playerViewState(run.tabId)) };
+}
+
+async function playlists(): Promise<ApiPlaylistInfo[]> {
+  return (await allPlaylists()).map((p) => ({
+    id: p.id,
+    name: p.name,
+    builtin: p.builtin,
+    entries: compilePlaylist(parsePlaylist(p.text)).entries.length,
+  }));
+}
+
+function switchArg(args: unknown[], name: string): boolean {
+  const on = parseSwitch(args[0], name);
+  if (typeof on === 'string') throw new Error(on);
+  return on;
+}
+
+async function run(controller: number, method: ApiMethod, args: unknown[]): Promise<unknown> {
+  switch (method) {
+    case 'play':
+      return play(controller, args);
+    case 'state':
+      return state(controller);
+    case 'playlists':
+      return playlists();
+  }
+  const tab = await requirePlayer(controller);
+  switch (method) {
+    case 'pause':
+    case 'resume':
+      await setPlaying(tab, method === 'resume');
+      break;
+    case 'toggle':
+      await togglePlaying(tab);
+      break;
+    case 'next':
+    case 'previous':
+    case 'stop':
+      await stepPlaylist(tab, method);
+      break;
+    case 'close':
+      await browser.tabs.remove(tab);
+      return null;
+    case 'maximize':
+    case 'restore':
+      await setMaximized(tab, method === 'maximize');
+      break;
+    case 'tv':
+      await setTvMode(tab, switchArg(args, 'tv'));
+      break;
+    case 'mute':
+      await setMuted(tab, switchArg(args, 'mute'));
+      break;
+    case 'focus': {
+      const t = await browser.tabs.get(tab);
+      await browser.windows.update(t.windowId, { focused: true });
+      await browser.tabs.update(tab, { active: true });
+      break;
+    }
+  }
+  return runStateOf(tab);
+}
+
+async function sendEvent(controller: number, msg: Omit<ApiEvent, 'type'>): Promise<void> {
+  await browser.tabs.sendMessage(controller, { type: API_EVENT, ...msg } satisfies ApiEvent, { frameId: 0 }).catch(() => undefined);
+}
+
+/** What each controller was last told, per player tab (resent after a worker restart: harmless). */
+const lastSent = new Map<number, string>();
+
+async function pushState(store: Record<string, RunnerState>): Promise<void> {
+  const runs = await loadRuns();
+  for (const [tab, apiRun] of Object.entries(runs)) {
+    const tabId = Number(tab);
+    const summary = summarize(store[tab]);
+    const win = summary ? await browser.tabs.get(tabId).catch(() => null) : null;
+    const detail = summary && win ? runState(summary, tabId, win.windowId) : null;
+    const key = JSON.stringify(detail);
+    if (lastSent.get(tabId) === key) continue;
+    lastSent.set(tabId, key);
+    await sendEvent(apiRun.controller, { name: 'state', detail });
+  }
+}
+
+/** Call synchronously at service-worker startup. */
+export function startApiController(): void {
+  browser.runtime.onMessage.addListener((raw: unknown, sender, sendResponse: (r: ApiResult) => void) => {
+    const msg = parseApiCall(raw);
+    if (!msg) return undefined;
+    const controller = sender.tab?.id;
+    void (async () => {
+      const sites = parseApiSites((await local().get(KEYS.apiSites))[KEYS.apiSites]);
+      if (controller === undefined || sender.frameId !== 0 || !isApiSiteUrl(sender.url, sites)) {
+        throw new Error('this page isn’t allowed to control Wtv (Wtv popup → Let this page control Wtv)');
+      }
+      return run(controller, msg.method, msg.args);
+    })().then(
+      (value) => sendResponse({ ok: true, value: value ?? null }),
+      (err: unknown) => {
+        console.info(`[wtv] page API ${msg.method}() failed:`, err);
+        sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      },
+    );
+    return true;
+  });
+
+  browser.storage.session.onChanged.addListener((changes) => {
+    const change = changes[KEYS.runner];
+    if (!change) return;
+    const store = typeof change.newValue === 'object' && change.newValue !== null ? (change.newValue as Record<string, RunnerState>) : {};
+    void pushState(store).catch((err: unknown) => console.warn('[wtv] page API state event failed:', err));
+  });
+
+  browser.tabs.onRemoved.addListener((tabId) => {
+    void (async () => {
+      const runs = await loadRuns();
+      const run = runs[tabId];
+      if (run) {
+        // The runner drops its state too, but tell the page even if it already had.
+        lastSent.set(tabId, 'null');
+        await sendEvent(run.controller, { name: 'state', detail: null });
+      }
+      const rest = withoutTab(runs, tabId);
+      if (Object.keys(rest).length !== Object.keys(runs).length) await saveRuns(rest);
+      lastSent.delete(tabId);
+    })().catch((err: unknown) => console.warn('[wtv] page API cleanup failed:', err));
+  });
+
+  // Remember where the viewer put the player popup.
+  browser.windows.onBoundsChanged.addListener((win) => {
+    if (win.id === undefined || win.state !== 'normal') return;
+    void (async () => {
+      const runs = await loadRuns();
+      const tabs = await browser.tabs.query({ windowId: win.id });
+      if (!tabs.some((t) => t.id !== undefined && runs[t.id]?.popup)) return;
+      const bounds = parseWindowBounds({ width: win.width, height: win.height, left: win.left, top: win.top });
+      await local().set({ [KEYS.apiWindow]: bounds });
+    })().catch((err: unknown) => console.warn('[wtv] remembering the player window failed:', err));
+  });
+}
+

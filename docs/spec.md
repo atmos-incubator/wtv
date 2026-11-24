@@ -66,6 +66,11 @@ Round 2 (planned in `todo.md`, now merged here; F-numbers pointed into `docs/fut
 - [x] **Step 17 — Non-video shows: web pages and posts** [F14, F15]
     - `view=read` (Readability), `view=scroll`, `view=card` (post adapters: X, Reddit, Bluesky).
 
+Round 3:
+
+- [x] **Step 18 — Page API (`window.wtv`)**
+    - Pages on sites you allow play playlists in a popup window and control them, with no library of their own. See Page API.
+
 ---
 
 ## Architecture Decisions
@@ -416,6 +421,24 @@ Steps 1–2 are skipped when there's no domain folder for the current site.
 - `speed=` on a `read` entry is words per minute, on a `scroll` entry pixels a second (a unit, `wpm` / `px/s`, is optional but must match). `[speed 200 wpm]` / `[speed 40 px/s]` before the first URL set the playlist's defaults (the unit is required). Out of range (30–1000 wpm, 1–2000 px/s), on another view, or after the first URL: reported and ignored.
 - On `read` / `scroll` / `card` entries, `dur=` (or `end=`) is how long they show and `t=` is reported and ignored. Whether a `card` entry can play depends on the user's post selectors, so the format doesn't check it; the playlists page says per entry where its post comes from ("read from its page with your post selectors" / "from Bluesky's public data"), or that the site needs post selectors.
 - Indentation is **not** significant. An `[ads]` or `[show]` block's scope ends at the next URL line. Indentation is cosmetic and preserved on export.
+
+### Page API (`window.wtv`)
+
+Another web app (yours) plays Wtv playlists in a window of their own and controls them, without a library: when Wtv is installed and enabled, and the site is allowed, its pages have `window.wtv`. Feature-detect it: `if (window.wtv) …`.
+
+- **Allowing a site:** the popup's **Page API → Let this page control Wtv** on one of its pages. It asks for Wtv's access to the host (the existing optional `*://*/*`, so no install-time warning; already granted: no prompt) and adds the host to `wtv.apiSites` (local; not in backups). A host covers every port, so `localhost` is any local dev server. The options page lists the sites (**Remove**) with a usage summary. Disabling Wtv on the site (popup) removes its access, so the API goes too.
+- **Scripts** (`src/lib/injection.ts`): API sites that Wtv has access to get two more runtime-registered scripts, top frame only, at `document_start`: `api-page` (MAIN world: defines `window.wtv` before the page's own scripts run; `src/lib/api/page.ts`) and `api-relay` (isolated world: passes calls to the background; `src/lib/api/relay.ts`). Adding a site injects both into its open tabs. The page's scripts talk to the relay over `window.postMessage` (`src/lib/api/protocol.ts`, pure + tested): the page says hello, relays say ready, and the page addresses its calls to the relay that said ready last. A page can hold several (Wtv reloaded, or two Wtv builds installed); only the addressed one answers, so nothing runs twice, and a reloaded Wtv's new relay takes over the old page's `window.wtv`. `window.wtv` is defined once (the first build wins) and can't be replaced.
+- **Methods** (each returns a promise, rejected with an Error saying what's wrong; `wtv.ready` settles when a relay has answered, also the `wtv:ready` window event; calls made earlier wait up to 5 s for one, then reject):
+    - `play(playlist, options?)`: a playlist by id, else by name ignoring case and spaces (your own before a built-in of the same name: a built-in's copy keeps its name), else a built-in's file name (`src/lib/api/resolve.ts`, pure + tested). Two of your own with the name: an error listing their ids. Options (`parsePlayOptions`, unknown keys are an error): `index` (entry to start with, from 0), `shuffle` / `loop` (default: the playlist's own), `tv`, `window` (`'popup'`, the default, or `'tab'`), `width` / `height` / `left` / `top`, `focused` (default true). Resolves to the run's state plus `missingAccess`.
+    - `pause()` / `resume()` (nothing if it already is: `play` / `pause` on `wtv/view/apply`), `toggle()`, `next()`, `previous()`, `stop()` (the window stays), `close()` (the window closes), `maximize()` / `restore()` (the video; kept for the next entries, as if the viewer had maximized; asked while an entry loads, it maximizes once the video is up), `tv(on = true)`, `mute(on = true)`, `focus()`. Each resolves to the run's state (null once stopped).
+    - `state()`: the run (`playlist {id, name}`, `position` in the play order, `index` in the playlist, `total`, `title`, `url`, `detached`, `shuffle`, `loop`, `lap`, `tabId`, `windowId`) plus `paused` (null: no media yet), `maximized`, `tv`; null when nothing plays.
+    - `playlists()`: `[{ id, name, builtin, entries }]` (built-ins with no entries aren't shipped).
+    - `on('state', fn)` → unsubscribe; `off('state', fn)`. Also the `wtv:state` window event (`detail`). Fired when the run's state changes (entry, detached), with null when it finishes, stops or its window closes. Not on pause / play: `state()` has `paused`.
+- **Player window** (`src/lib/api/controller.ts`, background): `play()` opens `chrome.windows.create({ type: 'popup' })`, so no tabs, toolbar or bookmarks bar (Chrome still shows a title bar and a read-only address strip; TV mode covers those). The runner's `start` takes a target (`StartTarget`: a popup, or a tab to reuse); everything after is the usual per-tab runner. The page's next `play()` reuses its open player of the same kind (`gen` carries on, so the old page's late events can't skip). Size and place: the options, else where the viewer last put an API popup (`wtv.apiWindow`, local, remembered on move / resize while normal), else 960 × 600. Wtv's toolbar popup isn't on a popup window; its keyboard shortcuts still work there.
+- **Which window a call controls** (`src/lib/api/runs.ts`, pure + tested): `wtv.apiRuns` (session) maps each player tab to the page tab that started it. A page's calls go to its newest open player; without one, to the only playlist playing anywhere (started from Wtv's own pages); with several, none (an error, not a guess). The page reloading keeps its tab, so it keeps its player. Closing either tab drops the mapping; closing the player tells the page (`state` null).
+- **Site access for the entries:** asking needs a click in one of Wtv's pages, which a page's call isn't, so `play()` never asks. It reports the origins it lacks in `missingAccess`; those entries play without end detection (use `next()`). Pressing ▶ Play on the playlists page once grants them.
+- **Autoplay:** the new window has no user gesture, so Chrome may refuse autoplay there; the usual Start prompt shows (or launch Chrome with `--autoplay-policy=no-user-gesture-required`).
+- **Who may call:** the background takes `wtv/api/call` only from the top frame of a page whose host is in `wtv.apiSites`. Beyond that it's open: any script on an allowed site can drive Wtv, by design.
 
 ### Pages and posts as shows
 

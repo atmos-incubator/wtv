@@ -27,3 +27,10 @@ export function togglePlayback(agent: MediaAgent): void {
     if (primary.features(null).playing === wasPlaying) direct();
   }, VERIFY_MS);
 }
+
+/** Play or pause; nothing if the media already is. */
+export function setPlayback(agent: MediaAgent, playing: boolean): void {
+  const primary = agent.primary();
+  if (!primary || primary.features(null).playing === playing) return;
+  togglePlayback(agent);
+}

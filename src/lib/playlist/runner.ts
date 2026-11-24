@@ -51,6 +51,9 @@
  *   - `api`: straight to the card page; the post is fetched here through the site's
  *     adapter (posts/), anonymously. Also the fallback when reading the page failed.
  *
+ * Where it plays (StartTarget): a new tab (the playlists page, the explorer), or for the page
+ * API (api/controller.ts) a popup window of its own, or that page's earlier player tab.
+ *
  * The playlist is snapshotted when it starts; edits apply the next time it's played.
  * Starting one also records when it last played, for the explorer's order (explore.ts).
  */
@@ -256,11 +259,44 @@ function sameHost(a: string, b: string | undefined): boolean {
   }
 }
 
+/** Where a playlist plays. Default: a new tab in the current window. */
+export interface StartTarget {
+  /** Play in this tab instead (a page's earlier player window), if it's still open. */
+  tabId?: number | null;
+  /** A new popup window: no tabs, toolbar or bookmarks bar. */
+  popup?: { width?: number; height?: number; left?: number; top?: number; focused: boolean } | null;
+}
+
+/** The tab the playlist will play in. */
+async function openPlayer(target: StartTarget): Promise<number> {
+  if (target.tabId !== undefined && target.tabId !== null) {
+    const tab = await browser.tabs.get(target.tabId).catch(() => null);
+    if (tab?.id !== undefined) {
+      if (target.popup?.focused) {
+        await browser.windows.update(tab.windowId, { focused: true }).catch(() => undefined);
+        await browser.tabs.update(tab.id, { active: true }).catch(() => undefined);
+      }
+      return tab.id;
+    }
+  }
+  if (target.popup) {
+    const { focused, ...bounds } = target.popup;
+    const win = await browser.windows.create({ type: 'popup', url: 'about:blank', focused, ...bounds });
+    const id = win?.tabs?.[0]?.id;
+    if (id === undefined) throw new Error('could not open a window');
+    return id;
+  }
+  const tab = await browser.tabs.create({ url: 'about:blank', active: true });
+  if (tab.id === undefined) throw new Error('could not open a tab');
+  return tab.id;
+}
+
 async function start(
   playlistId: string,
   from: number | null,
   options: { tv: boolean; shuffle: boolean; loop: boolean },
-): Promise<void> {
+  target: StartTarget = {},
+): Promise<number> {
   const playlist = getBuiltinPlaylist(playlistId) ?? (await getPlaylist(browserAreas().local, playlistId));
   if (!playlist) throw new Error(`no playlist ${playlistId}`);
   const { entries } = compilePlaylist(parsePlaylist(playlist.text));
@@ -268,8 +304,9 @@ async function start(
 
   // Open the tab first and save the state before navigating, so the first page's hello
   // finds it.
-  const tab = await browser.tabs.create({ url: 'about:blank', active: true });
-  if (tab.id === undefined) throw new Error('could not open a tab');
+  const tabId = await openPlayer(target);
+  // A tab that played something before: its pages' late events carry older gens.
+  const previous = (await load())[tabId];
   const { order, index } = startOrder(entries.length, from, options.shuffle);
   const state: RunnerState = {
     playlistId,
@@ -290,15 +327,36 @@ async function start(
     shuffle: options.shuffle,
     loop: options.loop,
     lap: 1,
-    gen: 0,
+    gen: previous?.gen ?? 0,
     phase: 'navigating',
     currentUrl: null,
     nearEnd: false,
   };
-  await put(tab.id, state);
+  await put(tabId, state);
   await recordPlay(playlistId).catch((err: unknown) => console.warn('[wtv] could not record the play:', err));
-  if (options.tv) await setTvMode(tab.id, true);
-  await goTo(tab.id, state, index);
+  if (options.tv) await setTvMode(tabId, true);
+  await goTo(tabId, state, index);
+  return tabId;
+}
+
+/** Start a playlist (queued with everything else the runner does). Resolves to its tab. */
+export function startPlaylist(
+  playlistId: string,
+  from: number | null,
+  options: { tv: boolean; shuffle: boolean; loop: boolean },
+  target: StartTarget = {},
+): Promise<number> {
+  return serial(() => start(playlistId, from, options, target));
+}
+
+/** Next / previous / stop / resume / reshuffle in a tab (queued). */
+export function stepPlaylist(tabId: number, op: StepOp): Promise<void> {
+  return serial(() => step(tabId, op));
+}
+
+/** What's playing in a tab, if anything. */
+export function runnerSummary(tabId: number): Promise<RunnerSummary | null> {
+  return serial(() => summary(tabId));
 }
 
 async function recordPlay(playlistId: string): Promise<void> {
@@ -543,7 +601,7 @@ async function summary(tabId: number): Promise<RunnerSummary | null> {
   return summarize((await load())[tabId]);
 }
 
-function summarize(state: RunnerState | undefined): RunnerSummary | null {
+export function summarize(state: RunnerState | undefined): RunnerSummary | null {
   const entry = state && entryAt(state);
   if (!state || !entry) return null;
   return {

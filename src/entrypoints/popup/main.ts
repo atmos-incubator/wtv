@@ -25,6 +25,7 @@ import { FAIL_STREAK, brokenRoles, parseHealthStore, type HealthStore } from '..
 import { ROLE_LABELS } from '../../lib/picker/roles';
 import { requestSidePanelView, type SidePanelView } from '../../lib/sidepanel-view';
 import { creditsButton, openCredits } from '../../lib/ui/credits';
+import { parseApiSites, withApiSite } from '../../lib/api/sites';
 
 const app = document.getElementById('app') as HTMLElement;
 const local = browserAreas().local;
@@ -93,6 +94,40 @@ function toggle(label: string, key: SettingSwitch, settings: Settings): HTMLElem
     })();
   });
   return el('label', { className: 'toggle' }, input, document.createTextNode(label));
+}
+
+/** "Let this page control Wtv": the page API, `window.wtv`, for every page on the host. */
+function apiRow(host: string, pattern: string, sites: readonly string[]): HTMLElement {
+  const on = sites.includes(host);
+  const input = el('input');
+  input.type = 'checkbox';
+  input.checked = on;
+  input.addEventListener('change', () => {
+    const want = input.checked;
+    // Ask for the site straight from the click: Chrome wants the user's gesture. Granted
+    // already: no prompt.
+    const access = want ? browser.permissions.request({ origins: [pattern] }).catch(() => false) : Promise.resolve(true);
+    void access
+      .then(async (ok) => {
+        if (!ok) {
+          input.checked = false;
+          return;
+        }
+        const current = parseApiSites(await readKey<unknown>(local, KEYS.apiSites, []));
+        await writeKey(local, KEYS.apiSites, withApiSite(current, host, want));
+        setTimeout(() => void render(), 300);
+      })
+      .catch((err: unknown) => console.error('[wtv] popup: page API toggle failed:', err));
+  });
+  return row(
+    'Page API',
+    el('label', { className: 'toggle' }, input, document.createTextNode('Let this page control Wtv')),
+    note(
+      on
+        ? 'Pages here have window.wtv: play a playlist in its own window, pause, next, close…'
+        : 'Gives pages here window.wtv, to play playlists in a window of their own and control them.',
+    ),
+  );
 }
 
 /** "Show pictures while paused", and how long each stays (empty: as the pictures say). */
@@ -427,7 +462,7 @@ async function render(): Promise<void> {
   const host = new URL(tab.url).hostname;
   const pattern = originPatternForHost(host);
 
-  const [overrides, granted, status, view, shortcuts, runner, playlists, health] = await Promise.all([
+  const [overrides, granted, status, view, shortcuts, runner, playlists, health, apiSites] = await Promise.all([
     loadOverrideStore(local),
     browser.permissions.contains({ origins: [pattern] }),
     frameStatus(tabId),
@@ -436,6 +471,7 @@ async function render(): Promise<void> {
     runnerState(tabId),
     listPlaylists(local),
     readKey<unknown>(local, KEYS.siteHealth, {}).then((raw): HealthStore => parseHealthStore(raw)),
+    readKey<unknown>(local, KEYS.apiSites, []).then(parseApiSites),
   ]);
   const profile = profileForHost(host, BUNDLED_SITES, overrides);
 
@@ -517,6 +553,7 @@ async function render(): Promise<void> {
     ...(status && view ? [viewRow(tabId, view, shortcuts)] : []),
     playlistRow({ id: tabId, url: tab.url, title: tab.title, windowId: tab.windowId }, runner, playlists),
     ...(status ? [row('Ads', ...describeAds(status.ads, Boolean(tab.mutedInfo?.muted), tabId, status.overlay?.adPicturesHidden ?? false))] : []),
+    apiRow(host, pattern, apiSites),
     settingsRow,
     ...devRow,
   );

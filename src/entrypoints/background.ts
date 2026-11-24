@@ -5,7 +5,10 @@ import { browserAreas } from '../lib/browser-storage';
 import { reopenNotedPages } from '../lib/dev/reload';
 import { startDevScreenshots } from '../lib/dev/screenshot';
 import { DEV_TOOLS, LAN_BUILD } from '../lib/env';
-import { injectIntoMatchingTabs, syncContentScripts } from '../lib/injection';
+import { grantedApiPatterns, injectApiIntoTabs, injectIntoMatchingTabs, syncContentScripts } from '../lib/injection';
+import { startApiController } from '../lib/api/controller';
+import { apiSitePatterns, parseApiSites } from '../lib/api/sites';
+import { KEYS } from '../lib/storage';
 import { startLanUpdates } from '../lib/lan/updates';
 import { runMigrations, type InstallDetails } from '../lib/migrate';
 import { BUNDLED_SITES } from '../lib/sites/bundled';
@@ -33,7 +36,7 @@ let syncChain: Promise<unknown> = Promise.resolve();
 function queueSync(): Promise<unknown> {
   syncChain = syncChain
     .then(syncContentScripts)
-    .then((matches) => console.info('[wtv] content scripts registered for:', matches))
+    .then(({ media, api }) => console.info('[wtv] content scripts registered for:', media, 'page API for:', api))
     .catch((err: unknown) => console.error('[wtv] content script registration failed:', err));
   return syncChain;
 }
@@ -54,7 +57,24 @@ export default defineBackground(() => {
   });
 
   browser.permissions.onAdded.addListener((permissions) => {
-    void queueSync().then(() => injectIntoMatchingTabs(permissions.origins ?? []));
+    const origins = permissions.origins ?? [];
+    void queueSync()
+      .then(() => injectIntoMatchingTabs(origins))
+      .then(grantedApiPatterns)
+      .then((api) => injectApiIntoTabs(api.filter((p) => origins.includes(p))))
+      .catch((err: unknown) => console.error('[wtv] injecting after a grant failed:', err));
+  });
+
+  // An API site added or removed (the popup's "Let this page control Wtv").
+  browser.storage.onChanged.addListener((changes, area) => {
+    const change = changes[KEYS.apiSites];
+    if (area !== 'local' || !change) return;
+    const before = parseApiSites(change.oldValue);
+    const added = apiSitePatterns(parseApiSites(change.newValue).filter((h) => !before.includes(h)));
+    void queueSync()
+      .then(grantedApiPatterns)
+      .then((api) => injectApiIntoTabs(added.filter((p) => api.includes(p))))
+      .catch((err: unknown) => console.error('[wtv] adding the page API to open tabs failed:', err));
   });
 
   browser.permissions.onRemoved.addListener(() => {
@@ -66,6 +86,7 @@ export default defineBackground(() => {
   startHealthController();
   startViewController();
   startPlaylistRunner();
+  startApiController();
   startPlaylistMenus();
   startActionMenu();
   if (DEV_TOOLS) {

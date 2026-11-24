@@ -10,6 +10,7 @@
  *   background → content (tabs.sendMessage, one frame or all)
  *     VIEW_APPLY    { op: 'maximize', token } → boolean
  *                   { op: 'restore' } | { op: 'play-pause' } | { op: 'skip', by }   (seconds, ±)
+ *                   { op: 'play' } | { op: 'pause' }   (the page API: nothing if it already is)
  *                   { op: 'volume', by }   (of 1, ±)
  *                   { op: 'candidate' } → FrameCandidate   (fallback when executeScript can't run)
  *
@@ -53,7 +54,7 @@ export type ViewApply =
   | { type: typeof VIEW_APPLY; op: 'maximize'; token: string }
   | { type: typeof VIEW_APPLY; op: 'skip'; by: number }
   | { type: typeof VIEW_APPLY; op: 'volume'; by: number }
-  | { type: typeof VIEW_APPLY; op: 'restore' | 'play-pause' | 'candidate' };
+  | { type: typeof VIEW_APPLY; op: 'restore' | 'play-pause' | 'play' | 'pause' | 'candidate' };
 
 export interface ViewState {
   maximized: boolean;
@@ -121,6 +122,8 @@ export function parseViewApply(raw: unknown): ViewApply | null {
         : null;
     case 'restore':
     case 'play-pause':
+    case 'play':
+    case 'pause':
     case 'candidate':
       return { type: VIEW_APPLY, op: raw.op };
     default:

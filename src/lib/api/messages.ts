@@ -1,0 +1,173 @@
+/**
+ * Page API, relay ↔ background (see protocol.ts for page ↔ relay).
+ *
+ *   relay → background (runtime.sendMessage)
+ *     API_CALL  { method, args }  → ApiResult
+ *
+ *   background → relay, top frame of the controlling page (tabs.sendMessage)
+ *     API_EVENT { name, detail }   passed on to the page as is
+ *
+ * The background only takes calls from top frames of pages on an API site (sites.ts).
+ */
+import { MAX_ARGS, isApiEvent, isApiMethod, type ApiEventName, type ApiMethod } from './protocol';
+
+export const API_CALL = 'wtv/api/call';
+export const API_EVENT = 'wtv/api/event';
+
+export interface ApiCall {
+  type: typeof API_CALL;
+  method: ApiMethod;
+  args: unknown[];
+}
+
+export interface ApiEvent {
+  type: typeof API_EVENT;
+  name: ApiEventName;
+  detail: unknown;
+}
+
+export type ApiResult = { ok: true; value: unknown } | { ok: false; error: string };
+
+/** What `wtv.state()` and the `state` event report about the playlist the page controls. */
+export interface ApiRunState {
+  playlist: { id: string; name: string };
+  /** Position in the play order, from 0 (shuffled, that isn't the playlist's order). */
+  position: number;
+  /** The entry's index in the playlist, from 0. */
+  index: number;
+  total: number;
+  title: string | null;
+  url: string;
+  /** The viewer navigated the window away from the entry; `resume()` goes back to it. */
+  detached: boolean;
+  shuffle: boolean;
+  loop: boolean;
+  lap: number;
+  tabId: number;
+  windowId: number;
+}
+
+/** `wtv.state()`: the run plus what the player window shows right now. */
+export interface ApiState extends ApiRunState {
+  /** null: no media on the page yet (loading, or a page / post entry). */
+  paused: boolean | null;
+  maximized: boolean;
+  tv: boolean;
+}
+
+export interface ApiPlaylistInfo {
+  id: string;
+  name: string;
+  builtin: boolean;
+  entries: number;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+export function parseApiCall(raw: unknown): ApiCall | null {
+  if (!isObj(raw) || raw.type !== API_CALL || !isApiMethod(raw.method)) return null;
+  if (!Array.isArray(raw.args) || raw.args.length > MAX_ARGS) return null;
+  return { type: API_CALL, method: raw.method, args: raw.args };
+}
+
+export function parseApiEvent(raw: unknown): ApiEvent | null {
+  if (!isObj(raw) || raw.type !== API_EVENT || !isApiEvent(raw.name)) return null;
+  return { type: API_EVENT, name: raw.name, detail: raw.detail };
+}
+
+/** Window size and place; missing: the last popup's (remembered), else the default. */
+export interface WindowBounds {
+  width?: number;
+  height?: number;
+  left?: number;
+  top?: number;
+}
+
+export interface ApiPlayOptions {
+  /** The entry to start with (playlist order, from 0); null: from the top, or any when shuffling. */
+  index: number | null;
+  /** null: the playlist's own `[shuffle]` / `[loop]`. */
+  shuffle: boolean | null;
+  loop: boolean | null;
+  tv: boolean;
+  /** `popup`: a window of its own with no tabs, toolbar or bookmarks bar. `tab`: a new tab. */
+  window: 'popup' | 'tab';
+  bounds: WindowBounds;
+  /** Bring the player window to the front (default). false: it opens behind the page. */
+  focused: boolean;
+}
+
+export const DEFAULT_PLAY_OPTIONS: Readonly<ApiPlayOptions> = Object.freeze({
+  index: null,
+  shuffle: null,
+  loop: null,
+  tv: false,
+  window: 'popup',
+  bounds: {},
+  focused: true,
+});
+
+const PLAY_OPTION_KEYS = ['index', 'shuffle', 'loop', 'tv', 'window', 'width', 'height', 'left', 'top', 'focused'] as const;
+/** Smallest popup window Chrome is asked for. */
+export const MIN_WINDOW = 200;
+const MAX_COORD = 100_000;
+
+/** `wtv.play(playlist, options)`'s options. A string is what's wrong with them. */
+export function parsePlayOptions(raw: unknown): ApiPlayOptions | string {
+  if (raw === undefined || raw === null) return { ...DEFAULT_PLAY_OPTIONS, bounds: {} };
+  if (!isObj(raw)) return 'options must be an object';
+  const unknown = Object.keys(raw).filter((k) => !(PLAY_OPTION_KEYS as readonly string[]).includes(k));
+  if (unknown.length > 0) return `unknown option${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`;
+
+  const out: ApiPlayOptions = { ...DEFAULT_PLAY_OPTIONS, bounds: {} };
+  for (const key of ['shuffle', 'loop', 'tv', 'focused'] as const) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (typeof v !== 'boolean') return `${key} must be true or false`;
+    out[key] = v;
+  }
+  if (raw.index !== undefined && raw.index !== null) {
+    if (!Number.isSafeInteger(raw.index) || (raw.index as number) < 0) return 'index must be a whole number, from 0';
+    out.index = raw.index as number;
+  }
+  if (raw.window !== undefined) {
+    if (raw.window !== 'popup' && raw.window !== 'tab') return 'window must be "popup" or "tab"';
+    out.window = raw.window;
+  }
+  for (const key of ['width', 'height'] as const) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (!Number.isFinite(v) || (v as number) < MIN_WINDOW || (v as number) > MAX_COORD) {
+      return `${key} must be a number of pixels, at least ${MIN_WINDOW}`;
+    }
+    out.bounds[key] = Math.round(v as number);
+  }
+  for (const key of ['left', 'top'] as const) {
+    const v = raw[key];
+    if (v === undefined) continue;
+    if (!Number.isFinite(v) || Math.abs(v as number) > MAX_COORD) return `${key} must be a number of pixels`;
+    out.bounds[key] = Math.round(v as number);
+  }
+  return out;
+}
+
+/** Remembered popup bounds as stored; anything malformed is dropped. */
+export function parseWindowBounds(raw: unknown): WindowBounds {
+  if (!isObj(raw)) return {};
+  const out: WindowBounds = {};
+  for (const key of ['width', 'height'] as const) {
+    const v = raw[key];
+    if (Number.isFinite(v) && (v as number) >= MIN_WINDOW && (v as number) <= MAX_COORD) out[key] = Math.round(v as number);
+  }
+  for (const key of ['left', 'top'] as const) {
+    const v = raw[key];
+    if (Number.isFinite(v) && Math.abs(v as number) <= MAX_COORD) out[key] = Math.round(v as number);
+  }
+  return out;
+}
+
+/** `tv(on)` / `mute(on)`: missing means on. */
+export function parseSwitch(raw: unknown, name: string): boolean | string {
+  if (raw === undefined) return true;
+  return typeof raw === 'boolean' ? raw : `${name}() takes true or false`;
+}

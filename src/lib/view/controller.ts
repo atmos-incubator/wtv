@@ -254,6 +254,43 @@ async function runOp(tabId: number, op: ViewOp): Promise<void> {
   }
 }
 
+/** The page API (api/controller.ts): play or pause; nothing if it already is. */
+export async function setPlaying(tabId: number, playing: boolean): Promise<void> {
+  await toPlaybackFrame(tabId, { type: VIEW_APPLY, op: playing ? 'play' : 'pause' });
+}
+
+export function togglePlaying(tabId: number): Promise<void> {
+  return runOp(tabId, 'play-pause');
+}
+
+/**
+ * The page API: maximize (kept for the playlist's next entries, as if the viewer had) or
+ * restore. Asked while an entry is still loading, it maximizes once the video is up.
+ */
+export async function setMaximized(tabId: number, on: boolean): Promise<void> {
+  await keepMaximized(tabId, on);
+  if (on) await maximize(tabId);
+  else await restore(tabId);
+}
+
+/** The page API: mute or unmute the tab (Wtv's own mute, so ad muting leaves it be). */
+export async function setMuted(tabId: number, muted: boolean): Promise<void> {
+  const tab = await browser.tabs.get(tabId);
+  if (Boolean(tab.mutedInfo?.muted) !== muted) await toggleTabMute(tabId);
+}
+
+/** The page API: what the tab shows. `paused` null: no media (yet). */
+export async function playerViewState(tabId: number): Promise<{ paused: boolean | null; maximized: boolean; tv: boolean }> {
+  const [frames, tv] = await Promise.all([queryFrames(tabId), loadTv()]);
+  const frameId = electFrame(frames, 'playback');
+  const media = frames.find((f) => f.frameId === frameId)?.candidate.media ?? null;
+  return {
+    paused: media ? !media.playing : null,
+    maximized: frames.some((f) => f.candidate.maximized !== null),
+    tv: Boolean(tv[tabId]),
+  };
+}
+
 /** A new page in the tab has its video up: maximize it again in TV mode, or kept maximized in a playlist. */
 function onReady(tabId: number): void {
   void (async () => {

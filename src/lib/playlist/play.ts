@@ -20,7 +20,8 @@ import { thumbnailOriginsFor } from '../media-library/record';
 import { originPatternForHost } from '../permissions';
 import { postFetchHosts } from '../posts/adapters';
 import { BUNDLED_SITES } from '../sites/bundled';
-import { compilePlaylist, parsePlaylist } from './format';
+import { compilePlaylist, parsePlaylist, type ViewMode } from './format';
+import type { OverrideStore } from '../sites/overrides';
 import { originPatternsFor } from './match';
 import { PL_COMMAND } from './messages';
 
@@ -45,10 +46,7 @@ export async function playPlaylist(p: { id: string; text: string }, o: PlayOptio
   if (compiled.entries.length === 0) return { ok: false, error: 'it has no entries' };
 
   const overrides = await loadOverrideStore(browserAreas().local).catch(() => ({}));
-  const posts = compiled.entries.filter((e) => e.view === 'card').map((e) => e.url);
-  const pagePosts = posts.filter((url) => siteReadsPosts(url, BUNDLED_SITES, overrides));
-  const urls = [...compiled.entries.filter((e) => e.view !== 'card').map((e) => e.url), ...pagePosts];
-  const origins = [...new Set([...originPatternsFor(urls), ...postFetchHosts(posts).map(originPatternForHost)])];
+  const { urls, origins } = entryAccess(compiled.entries, overrides);
   const declined = declinedThumbnails();
   const thumbnailOrigins = thumbnailOriginsFor(urls, BUNDLED_SITES).filter((o) => !declined.has(o));
   let granted = await browser.permissions.contains({ origins });
@@ -71,6 +69,21 @@ export async function playPlaylist(p: { id: string; text: string }, o: PlayOptio
   const error = (result as { error?: unknown } | null)?.error;
   if (typeof error === 'string') return { ok: false, error };
   return { ok: true, partial: !granted };
+}
+
+/**
+ * The sites a playlist's entries need Wtv on (`origins`), and the entry pages it opens
+ * (`urls`, for thumbnail hosts). Also the page API's check (it can't ask: no user gesture).
+ */
+export function entryAccess(
+  entries: readonly { url: string; view: ViewMode }[],
+  overrides: OverrideStore,
+): { urls: string[]; origins: string[] } {
+  const posts = entries.filter((e) => e.view === 'card').map((e) => e.url);
+  const pagePosts = posts.filter((url) => siteReadsPosts(url, BUNDLED_SITES, overrides));
+  const urls = [...entries.filter((e) => e.view !== 'card').map((e) => e.url), ...pagePosts];
+  const origins = [...new Set([...originPatternsFor(urls), ...postFetchHosts(posts).map(originPatternForHost)])];
+  return { urls, origins };
 }
 
 /** Said when a playlist plays without access to some of its sites. */

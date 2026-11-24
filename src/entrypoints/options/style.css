@@ -184,3 +184,11 @@ select:focus-visible {
 [hidden] {
   display: none !important;
 }
+
+#api-sites {
+  margin-bottom: 16px;
+}
+
+#api-sites li {
+  align-items: center;
+}

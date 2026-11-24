@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { API_CALL, API_EVENT, DEFAULT_PLAY_OPTIONS, parseApiCall, parseApiEvent, parsePlayOptions, parseSwitch, parseWindowBounds } from './messages';
+
+describe('page API messages', () => {
+  it('reads calls and events', () => {
+    expect(parseApiCall({ type: API_CALL, method: 'next', args: [] })).toEqual({ type: API_CALL, method: 'next', args: [] });
+    expect(parseApiCall({ type: API_CALL, method: 'nope', args: [] })).toBeNull();
+    expect(parseApiCall({ type: API_CALL, method: 'next' })).toBeNull();
+    expect(parseApiEvent({ type: API_EVENT, name: 'state', detail: null })).toEqual({ type: API_EVENT, name: 'state', detail: null });
+    expect(parseApiEvent({ type: API_EVENT, name: 'x' })).toBeNull();
+  });
+});
+
+describe('play options', () => {
+  it('defaults to a focused popup with the playlist’s own shuffle / loop', () => {
+    expect(parsePlayOptions(undefined)).toEqual(DEFAULT_PLAY_OPTIONS);
+    expect(parsePlayOptions({})).toEqual(DEFAULT_PLAY_OPTIONS);
+    expect(DEFAULT_PLAY_OPTIONS).toMatchObject({ window: 'popup', focused: true, shuffle: null, loop: null, tv: false, index: null });
+  });
+
+  it('takes every option', () => {
+    expect(
+      parsePlayOptions({ index: 2, shuffle: true, loop: false, tv: true, window: 'tab', width: 800.4, height: 450, left: -10, top: 20, focused: false }),
+    ).toEqual({ index: 2, shuffle: true, loop: false, tv: true, window: 'tab', bounds: { width: 800, height: 450, left: -10, top: 20 }, focused: false });
+  });
+
+  it('says what’s wrong', () => {
+    expect(parsePlayOptions('x')).toBe('options must be an object');
+    expect(parsePlayOptions({ shufle: true })).toBe('unknown option: shufle');
+    expect(parsePlayOptions({ shuffle: 'yes' })).toBe('shuffle must be true or false');
+    expect(parsePlayOptions({ index: 1.5 })).toMatch(/^index/);
+    expect(parsePlayOptions({ index: -1 })).toMatch(/^index/);
+    expect(parsePlayOptions({ window: 'fullscreen' })).toMatch(/^window/);
+    expect(parsePlayOptions({ width: 50 })).toMatch(/^width/);
+    expect(parsePlayOptions({ left: Number.NaN })).toMatch(/^left/);
+  });
+
+  it('does not share the default bounds object', () => {
+    const a = parsePlayOptions({ width: 900 });
+    expect(typeof a).toBe('object');
+    expect(DEFAULT_PLAY_OPTIONS.bounds).toEqual({});
+  });
+});
+
+describe('window bounds and switches', () => {
+  it('keeps only sane remembered bounds', () => {
+    expect(parseWindowBounds({ width: 900, height: 10, left: 5, top: 'x' })).toEqual({ width: 900, left: 5 });
+    expect(parseWindowBounds(null)).toEqual({});
+  });
+
+  it('reads tv(on) / mute(on)', () => {
+    expect(parseSwitch(undefined, 'tv')).toBe(true);
+    expect(parseSwitch(false, 'tv')).toBe(false);
+    expect(parseSwitch('off', 'tv')).toBe('tv() takes true or false');
+  });
+});

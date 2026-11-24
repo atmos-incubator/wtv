@@ -1,4 +1,5 @@
 import './style.css';
+import { browser } from 'wxt/browser';
 import { BUNDLED_IMAGES } from '../../lib/images/bundled';
 import {
   KV_FOLDER_HANDLE,
@@ -16,6 +17,7 @@ import { browserAreas } from '../../lib/browser-storage';
 import { normalizeFolderName, parseSettings, type Settings } from '../../lib/settings';
 import { KEYS, readKey, writeKey } from '../../lib/storage';
 import { openCredits } from '../../lib/ui/credits';
+import { parseApiSites, withApiSite } from '../../lib/api/sites';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const status = $<HTMLElement>('library-status');
@@ -180,6 +182,36 @@ testForm.addEventListener('submit', (e) => {
   }
 });
 
+const apiList = $<HTMLUListElement>('api-sites');
+
+async function renderApiSites(): Promise<void> {
+  const sites = parseApiSites(await readKey<unknown>(local, KEYS.apiSites, []));
+  if (sites.length === 0) {
+    apiList.replaceChildren(li('No sites yet'));
+    return;
+  }
+  apiList.replaceChildren(
+    ...sites.map((host) => {
+      const item = li(host);
+      const remove = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Remove' });
+      remove.addEventListener('click', () => {
+        void (async () => {
+          const current = parseApiSites(await readKey<unknown>(local, KEYS.apiSites, []));
+          await writeKey(local, KEYS.apiSites, withApiSite(current, host, false));
+        })().catch((err: unknown) => console.error('[wtv] options: removing an API site failed:', err));
+      });
+      item.append(remove);
+      return item;
+    }),
+  );
+}
+
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && KEYS.apiSites in changes) void renderApiSites();
+});
+
 $<HTMLButtonElement>('credits').addEventListener('click', openCredits);
+
+void renderApiSites();
 
 void render();
