@@ -181,6 +181,20 @@ export function parseWindowBounds(raw: unknown): WindowBounds {
   return out;
 }
 
+/** `jump()` / `rewind()` with no argument. */
+export const DEFAULT_SKIP_S = 30;
+/** The furthest one call skips (what a frame takes: view/messages.ts). */
+export const MAX_SKIP_S = 3600;
+
+/** `jump(seconds)` / `rewind(seconds)`: missing means 30. A string is what's wrong. */
+export function parseSkipSeconds(raw: unknown, name: string): number | string {
+  if (raw === undefined) return DEFAULT_SKIP_S;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0 || raw > MAX_SKIP_S) {
+    return `${name}(seconds): seconds must be a number above 0, at most ${MAX_SKIP_S}`;
+  }
+  return raw;
+}
+
 /** `tv(on)` / `mute(on)`: missing means on. */
 export function parseSwitch(raw: unknown, name: string): boolean | string {
   if (raw === undefined) return true;

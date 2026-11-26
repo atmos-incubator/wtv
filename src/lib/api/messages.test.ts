@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { API_CALL, API_EVENT, DEFAULT_PLAY_OPTIONS, parseApiCall, parseApiEvent, parsePlayOptions, parseSwitch, parseWindowBounds } from './messages';
+import { API_CALL, API_EVENT, DEFAULT_PLAY_OPTIONS, parseApiCall, parseApiEvent, parsePlayOptions, parseSkipSeconds, parseSwitch, parseWindowBounds } from './messages';
 
 describe('page API messages', () => {
   it('reads calls and events', () => {
@@ -53,5 +53,14 @@ describe('window bounds and switches', () => {
     expect(parseSwitch(undefined, 'tv')).toBe(true);
     expect(parseSwitch(false, 'tv')).toBe(false);
     expect(parseSwitch('off', 'tv')).toBe('tv() takes true or false');
+  });
+
+  it('reads jump(seconds) / rewind(seconds)', () => {
+    expect(parseSkipSeconds(undefined, 'jump')).toBe(30);
+    expect(parseSkipSeconds(10, 'jump')).toBe(10);
+    expect(parseSkipSeconds(2.5, 'rewind')).toBe(2.5);
+    for (const bad of [0, -5, 3601, Number.NaN, '10', null]) {
+      expect(parseSkipSeconds(bad, 'rewind')).toMatch(/^rewind\(seconds\): seconds must be/);
+    }
   });
 });

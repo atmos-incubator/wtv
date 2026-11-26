@@ -26,6 +26,8 @@ export const API_METHODS = [
   'toggle',
   'next',
   'previous',
+  'jump',
+  'rewind',
   'stop',
   'close',
   'maximize',

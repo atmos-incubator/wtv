@@ -66,6 +66,7 @@
   await wtv.play('Meditation', { shuffle: true });  // name or id
   wtv.pause(); wtv.resume(); wtv.toggle();
   wtv.next(); wtv.previous();
+  wtv.jump(); wtv.rewind(10);  // seconds in the video (default 30)
   wtv.maximize(); wtv.restore(); wtv.tv(true); wtv.mute(true);
   wtv.focus(); wtv.stop(); wtv.close();
   await wtv.state();      // null when nothing plays

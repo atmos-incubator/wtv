@@ -119,6 +119,10 @@ export function installPageApi(win: Window = window): void {
     toggle: () => call('toggle', []),
     next: () => call('next', []),
     previous: () => call('previous', []),
+    /** Skip ahead in the video, 30 seconds unless told otherwise. */
+    jump: (seconds?: number) => call('jump', optional(seconds)),
+    /** Skip back in the video, 30 seconds unless told otherwise. */
+    rewind: (seconds?: number) => call('rewind', optional(seconds)),
     /** Stop the playlist; the window stays on the page it was showing. */
     stop: () => call('stop', []),
     /** Stop the playlist and close its window. */

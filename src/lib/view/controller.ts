@@ -259,6 +259,11 @@ export async function setPlaying(tabId: number, playing: boolean): Promise<void>
   await toPlaybackFrame(tabId, { type: VIEW_APPLY, op: playing ? 'play' : 'pause' });
 }
 
+/** The page API: skip `by` seconds (± , at most an hour), like ← / → but any distance. */
+export async function skipBy(tabId: number, by: number): Promise<void> {
+  await toPlaybackFrame(tabId, { type: VIEW_APPLY, op: 'skip', by });
+}
+
 export function togglePlaying(tabId: number): Promise<void> {
   return runOp(tabId, 'play-pause');
 }

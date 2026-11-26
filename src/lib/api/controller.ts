@@ -31,11 +31,12 @@ import { runnerSummary, startPlaylist, stepPlaylist, summarize, type RunnerState
 import { listPlaylists } from '../playlist/store';
 import { loadOverrideStore } from '../sites/override-store';
 import { KEYS } from '../storage';
-import { playerViewState, setMaximized, setMuted, setPlaying, setTvMode, togglePlaying } from '../view/controller';
+import { playerViewState, setMaximized, setMuted, setPlaying, setTvMode, skipBy, togglePlaying } from '../view/controller';
 import {
   API_EVENT,
   parseApiCall,
   parsePlayOptions,
+  parseSkipSeconds,
   parseSwitch,
   parseWindowBounds,
   type ApiEvent,
@@ -224,6 +225,9 @@ async function run(controller: number, method: ApiMethod, args: unknown[]): Prom
     case 'pruned':
       return pruned();
   }
+  // Checked before the player, so a bad call says so whether or not anything plays.
+  const skip = method === 'jump' || method === 'rewind' ? parseSkipSeconds(args[0], method) : null;
+  if (typeof skip === 'string') throw new Error(skip);
   const tab = await requirePlayer(controller);
   switch (method) {
     case 'pause':
@@ -237,6 +241,10 @@ async function run(controller: number, method: ApiMethod, args: unknown[]): Prom
     case 'previous':
     case 'stop':
       await stepPlaylist(tab, method);
+      break;
+    case 'jump':
+    case 'rewind':
+      await skipBy(tab, method === 'jump' ? skip! : -skip!);
       break;
     case 'close':
       await browser.tabs.remove(tab);
