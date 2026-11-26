@@ -1,20 +1,23 @@
 /**
- * Backup / restore: playlists, selector overrides and settings in one JSON file. Pure;
- * the playlists page reads and writes storage around it.
+ * Backup / restore: playlists, selector overrides, settings and pruned entries in one JSON
+ * file. Pure; the playlists page reads and writes storage around it.
  *
  *   { "format": "wtv-backup", "version": 1, "exportedAt": "…",
- *     "playlists": [StoredPlaylist…], "overrides": OverrideStore, "settings": Settings }
+ *     "playlists": [StoredPlaylist…], "overrides": OverrideStore, "settings": Settings,
+ *     "pruned": [PrunedEntry…] }   (missing in backups from before pruning: none)
  *
  * Import is a merge, shown to the user before anything is written:
  *   - playlists by id: new ones are added, ones with the same id are replaced (when they
  *     differ), the rest are left alone. Built-in ids are never imported.
  *   - selector overrides per site and role: the backup's win, other roles stay.
  *   - settings: the backup's replace the current ones.
+ *   - pruned entries: the backup's are added; none are brought back.
  * Everything is validated; anything malformed is dropped with a warning, never written.
  * The image library isn't included: it's re-imported from its folder.
  */
 import { isBuiltinId } from './playlist/builtin';
 import { cleanName, isPlaylist, type PlaylistStore, type StoredPlaylist } from './playlist/store';
+import { parsePruned, prunedList, type PrunedEntry, type PrunedStore } from './playlist/prune';
 import { parseSettings, type Settings } from './settings';
 import { validateOverrideStore, type OverrideStore } from './sites/overrides';
 
@@ -23,6 +26,7 @@ export const BACKUP_VERSION = 1;
 /** Far more than any real playlist; keeps a hostile file from filling storage. */
 const MAX_PLAYLIST_TEXT = 1_000_000;
 const MAX_PLAYLISTS = 2000;
+const MAX_PRUNED = 5000;
 
 export interface Backup {
   format: typeof BACKUP_FORMAT;
@@ -31,12 +35,15 @@ export interface Backup {
   playlists: StoredPlaylist[];
   overrides: OverrideStore;
   settings: Settings;
+  pruned: PrunedEntry[];
 }
 
 export interface WtvState {
   playlists: PlaylistStore;
   overrides: OverrideStore;
   settings: Settings;
+  /** Missing: none. */
+  pruned?: PrunedStore;
 }
 
 export function makeBackup(state: WtvState, now = new Date()): Backup {
@@ -47,6 +54,7 @@ export function makeBackup(state: WtvState, now = new Date()): Backup {
     playlists: Object.values(state.playlists).sort((a, b) => a.name.localeCompare(b.name)),
     overrides: state.overrides,
     settings: state.settings,
+    pruned: prunedList(state.pruned ?? {}),
   };
 }
 
@@ -91,6 +99,8 @@ export function parseBackup(raw: unknown): ParsedBackup {
       playlists,
       overrides,
       settings: parseSettings(raw.settings),
+      // Keyed by position: parsePruned keys them by URL itself.
+      pruned: prunedList(parsePruned(Array.isArray(raw.pruned) ? { ...raw.pruned.slice(0, MAX_PRUNED) } : {})),
     },
     warnings,
   };
@@ -103,6 +113,8 @@ export interface ImportPlan {
   /** "youtube.com: title, creator". */
   overrides: string[];
   settingsChanged: boolean;
+  /** Entries the backup has pruned that aren't here. */
+  prunedAdded: number;
   next: WtvState;
 }
 
@@ -133,13 +145,21 @@ export function planImport(current: WtvState, backup: Backup): ImportPlan {
   const settingsChanged = (Object.keys(backup.settings) as (keyof Settings)[]).some(
     (k) => backup.settings[k] !== current.settings[k],
   );
+  const pruned: PrunedStore = { ...current.pruned };
+  let prunedAdded = 0;
+  for (const [key, entry] of Object.entries(parsePruned({ ...backup.pruned }))) {
+    if (key in pruned) continue;
+    pruned[key] = entry;
+    prunedAdded++;
+  }
   return {
     added,
     replaced,
     unchanged,
     overrides: overrideNotes,
     settingsChanged,
-    next: { playlists, overrides, settings: backup.settings },
+    prunedAdded,
+    next: { playlists, overrides, settings: backup.settings, pruned },
   };
 }
 
@@ -153,9 +173,10 @@ export function describePlan(plan: ImportPlan): string {
   if (plan.unchanged) lines.push(`${plan.unchanged} playlist(s) already match the backup.`);
   if (plan.overrides.length) lines.push(`Use the backup’s selectors for ${plan.overrides.join('; ')}`);
   if (plan.settingsChanged) lines.push('Replace your settings with the backup’s.');
+  if (plan.prunedAdded) lines.push(`Prune ${plan.prunedAdded} more entr${plan.prunedAdded === 1 ? 'y' : 'ies'}, as the backup does.`);
   return lines.length ? lines.join('\n') : 'Nothing to change: everything already matches the backup.';
 }
 
 export function planChangesAnything(plan: ImportPlan): boolean {
-  return plan.added.length + plan.replaced.length + plan.overrides.length > 0 || plan.settingsChanged;
+  return plan.added.length + plan.replaced.length + plan.overrides.length + plan.prunedAdded > 0 || plan.settingsChanged;
 }

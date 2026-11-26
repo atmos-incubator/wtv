@@ -70,6 +70,8 @@
   wtv.focus(); wtv.stop(); wtv.close();
   await wtv.state();      // null when nothing plays
   await wtv.playlists();  // [{ id, name, builtin, entries }]
+  wtv.prune(); wtv.unprune();  // the playing entry, in every playlist (or pass a URL)
+  await wtv.pruned();     // [{ url, title, playlist, prunedAt }]
   wtv.on('state', (s) => …);  // also window 'wtv:state'
 }</pre>
         <p class="note">

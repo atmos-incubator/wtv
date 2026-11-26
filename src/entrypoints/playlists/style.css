@@ -269,6 +269,12 @@ textarea {
   border-radius: 3px;
 }
 
+/* A pruned entry's line (the backdrop's text is transparent; its line-through isn't). */
+.text-lines > div.struck {
+  text-decoration: line-through 2px color-mix(in srgb, var(--danger) 80%, transparent);
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+
 .text-lines > div.hl {
   background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
@@ -377,6 +383,27 @@ textarea {
 
 .entries li.gone .thumb {
   opacity: 0.4;
+}
+
+.entries li.pruned .entry-title {
+  text-decoration: line-through 2px var(--danger);
+  color: var(--muted);
+}
+
+.entries li.pruned .thumb {
+  opacity: 0.35;
+}
+
+.entries .entry-actions .restore {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--line));
+}
+
+/* The Pruned playlist: apart from the rest, at the bottom. */
+.pruned-list {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 
 .entries .entry-meta {

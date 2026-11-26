@@ -56,6 +56,11 @@
  *
  * The playlist is snapshotted when it starts; edits apply the next time it's played.
  * Starting one also records when it last played, for the explorer's order (explore.ts).
+ *
+ * Pruned entries (prune.ts) are skipped as the run moves on, whenever they were pruned,
+ * except by the Pruned playlist itself. An entry it's told to play (▶ on it, Resume) plays
+ * anyway. Pruning the playing entry moves on to the next; Previous can still go back to
+ * one pruned in this run (`prunedHere`), so a slip can be undone with its 🗑.
  */
 import { browser } from 'wxt/browser';
 import { browserAreas } from '../browser-storage';
@@ -89,6 +94,19 @@ import {
 } from './messages';
 import { parsePlays, withPlay } from './explore';
 import { getBuiltinPlaylist } from './builtin-bundle';
+import { getAnyPlaylist, listSourcePlaylists } from './lookup';
+import {
+  PRUNED_PLAYLIST_ID,
+  entryLine,
+  findEntry,
+  isPruned,
+  loadPruned,
+  pruneEntry,
+  restoreEntry,
+  skipPruned,
+  type PrunedEntry,
+} from './prune';
+import { renderEntry } from './format';
 import { getPlaylist, savePlaylist } from './store';
 import { getRecord } from '../media-library/db';
 import { libraryKey } from '../media-library/record';
@@ -139,6 +157,8 @@ export interface RunnerState {
   nearEnd: boolean;
   /** A `view=card` entry (this gen): where its post comes from, and what its page said. */
   card?: { source: CardSource; result: PostResult | null; inPage?: boolean } | null;
+  /** Entries (playlist order) pruned during this run: Previous may go back to them. */
+  prunedHere?: number[];
 }
 
 type RunnerStore = Record<string, RunnerState>;
@@ -194,20 +214,41 @@ function withoutHash(url: string): string {
   return url.split('#')[0] ?? url;
 }
 
-async function goTo(tabId: number, state: RunnerState, index: number): Promise<void> {
+/** Which entries (playlist order) to pass over going `dir`; null: none (the Pruned playlist). */
+async function prunedTest(state: RunnerState, dir: 1 | -1): Promise<((entry: number) => boolean) | null> {
+  if (state.playlistId === PRUNED_PLAYLIST_ID) return null;
+  const store = await loadPruned(browserAreas().local).catch(() => ({}));
+  if (Object.keys(store).length === 0) return null;
+  const here = new Set(dir === -1 ? (state.prunedHere ?? []) : []);
+  return (i) => !here.has(i) && isPruned(store, state.entries[i]?.url ?? '');
+}
+
+async function finish(tabId: number, state: RunnerState, why = 'finished'): Promise<void> {
+  console.info(`[wtv] playlist "${state.name}" ${why} in tab ${tabId}`);
+  await put(tabId, null);
+  await toTop(tabId, { type: PL_APPLY, op: 'release' });
+}
+
+/**
+ * Move to the entry at `index` in the play order. `dir`: the way the run is going, past
+ * pruned entries (1: on, -1: back); 0: that entry, pruned or not.
+ */
+async function goTo(tabId: number, state: RunnerState, index: number, dir: 1 | -1 | 0 = 1): Promise<void> {
+  const pruned = dir === 0 ? null : await prunedTest(state, dir);
   let from = state;
   let position = index;
+  if (pruned) {
+    position = skipPruned(playOrder(state), position, dir === -1 ? -1 : 1, pruned);
+    // Nothing to go back to: this one again.
+    if (position < 0) position = state.index;
+  }
   if (position >= state.entries.length) {
-    if (!state.loop) {
-      console.info(`[wtv] playlist "${state.name}" finished in tab ${tabId}`);
-      await put(tabId, null);
-      await toTop(tabId, { type: PL_APPLY, op: 'release' });
-      return;
-    }
+    if (!state.loop) return finish(tabId, state);
     const lap = (state.lap ?? 1) + 1;
     console.info(`[wtv] playlist "${state.name}" looping in tab ${tabId}: lap ${lap}`);
     from = { ...state, order: nextLap(playOrder(state), state.shuffle ?? false), lap };
-    position = 0;
+    position = pruned ? skipPruned(playOrder(from), 0, 1, pruned) : 0;
+    if (position >= state.entries.length) return finish(tabId, state, 'stopped (every entry is pruned)');
   }
   position = Math.max(0, position);
   const next: RunnerState = {
@@ -300,10 +341,14 @@ async function start(
   options: StartOptions,
   target: StartTarget = {},
 ): Promise<number> {
-  const playlist = getBuiltinPlaylist(playlistId) ?? (await getPlaylist(browserAreas().local, playlistId));
+  const playlist = await getAnyPlaylist(browserAreas().local, playlistId);
   if (!playlist) throw new Error(`no playlist ${playlistId}`);
   const { entries } = compilePlaylist(parsePlaylist(playlist.text));
   if (entries.length === 0) throw new Error(`playlist "${playlist.name}" has no entries`);
+  if (playlistId !== PRUNED_PLAYLIST_ID) {
+    const pruned = await loadPruned(browserAreas().local).catch(() => ({}));
+    if (entries.every((e) => isPruned(pruned, e.url))) throw new Error(`every entry in "${playlist.name}" is pruned`);
+  }
 
   // Open the tab first and save the state before navigating, so the first page's hello
   // finds it.
@@ -340,7 +385,8 @@ async function start(
   if (options.tv) await setTvMode(tabId, true);
   // Before the first page: it maximizes once its video is up (VIEW_READY), like every next one.
   if (options.maximize !== undefined) await setMaximized(tabId, options.maximize);
-  await goTo(tabId, state, index);
+  // An entry's own ▶ plays it, pruned or not; from the top, pruned ones are passed over.
+  await goTo(tabId, state, index, from === null ? 1 : 0);
   return tabId;
 }
 
@@ -375,11 +421,27 @@ async function step(tabId: number, op: StepOp): Promise<void> {
   if (!state) return;
   switch (op) {
     case 'next':
-      return goTo(tabId, state, state.index + 1);
+      return goTo(tabId, state, state.index + 1, 1);
     case 'previous':
-      return goTo(tabId, state, state.index - 1);
+      return goTo(tabId, state, state.index - 1, -1);
     case 'resume':
-      return goTo(tabId, state, state.index);
+      return goTo(tabId, state, state.index, 0);
+    case 'prune': {
+      const index = playOrder(state)[state.index];
+      const entry = entryAt(state);
+      if (index === undefined || !entry) return;
+      await pruneEntry(browserAreas().local, await prunedEntry(state, index, entry));
+      console.info(`[wtv] pruned ${entry.url}`);
+      const next = { ...state, prunedHere: [...new Set([...(state.prunedHere ?? []), index])] };
+      await put(tabId, next);
+      if (state.phase === 'detached') return;
+      return goTo(tabId, next, state.index + 1, 1);
+    }
+    case 'unprune': {
+      const entry = entryAt(state);
+      if (entry && (await restoreEntry(browserAreas().local, entry.url))) console.info(`[wtv] restored ${entry.url}`);
+      return;
+    }
     case 'reshuffle': {
       // The current entry keeps playing; what comes after it is new.
       if (!state.shuffle) return;
@@ -392,6 +454,22 @@ async function step(tabId: number, op: StepOp): Promise<void> {
       await toTop(tabId, { type: PL_APPLY, op: 'release' });
       return;
   }
+}
+
+/**
+ * The pruned record for the playing entry: its line in the playlist's text (options and
+ * all), from that playlist; from the Pruned playlist, the first playlist that has it.
+ */
+async function prunedEntry(state: RunnerState, index: number, entry: RunEntry): Promise<PrunedEntry> {
+  const local = browserAreas().local;
+  const base = { url: entry.url, title: entry.title, prunedAt: Date.now() };
+  if (state.playlistId !== PRUNED_PLAYLIST_ID) {
+    const playlist = await getAnyPlaylist(local, state.playlistId);
+    const line = playlist ? entryLine(playlist.text, index, entry.url) : null;
+    return { ...base, line: line ?? renderEntry(entry.url, entry.title), from: { id: state.playlistId, name: state.name } };
+  }
+  const found = findEntry(await listSourcePlaylists(local), entry.url);
+  return { ...base, line: found?.line ?? renderEntry(entry.url, entry.title), from: found?.from ?? null };
 }
 
 function onEntry(state: RunnerState, url: string): boolean {
@@ -415,6 +493,7 @@ async function hello(tabId: number, frameId: number, url: string): Promise<Entry
   }
   return {
     gen: state.gen,
+    url: entry.url,
     index: state.index,
     total: state.entries.length,
     playlist: state.name,

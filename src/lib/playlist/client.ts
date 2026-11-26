@@ -95,6 +95,7 @@ import {
 import { findPostEmbed, readPagePost } from '../posts/page';
 import { cardFrame, showEmbed, type EmbedShow } from '../posts/embed';
 import { createNavArrows, type NavArrows } from './nav-arrows';
+import { watchPruned } from './prune-watch';
 import { EMBED_DEFAULT_S } from '../posts/embed-layout';
 import { hasPostSelectors } from '../sites/schema';
 import { unavailableMatchers } from '../sites/gone-markers';
@@ -247,11 +248,15 @@ export function startPlaylistClient(ctx: ContentScriptContext, agent: MediaAgent
   /** Top frame: previous / next over the entry, while the playlist runs here. */
   let nav: NavArrows | null = null;
   let navSuspended = false;
+  /** The 🗑 follows whether this entry is pruned. */
+  let navPruned: { url: string; stop: () => void } | null = null;
 
   function syncNav(on: boolean): void {
     if (!on || !isTop || !entry) {
       nav?.remove();
       nav = null;
+      navPruned?.stop();
+      navPruned = null;
       return;
     }
     nav ??= createNavArrows((step) => {
@@ -259,6 +264,11 @@ export function startPlaylistClient(ctx: ContentScriptContext, agent: MediaAgent
     });
     nav.update(entry.index > 0);
     nav.suspend(navSuspended);
+    if (navPruned?.url !== entry.url) {
+      navPruned?.stop();
+      nav.setPruned(null);
+      navPruned = entry.url ? { url: entry.url, stop: watchPruned(entry.url, (pruned) => nav?.setPruned(pruned)) } : null;
+    }
   }
 
   function notify(): void {

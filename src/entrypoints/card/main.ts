@@ -32,6 +32,7 @@ import { DEFAULT_AD_ITEMS, buildSlides, type ProgramItem } from '../../lib/overl
 import { planCard } from '../../lib/posts/card-layout';
 import { embedCardDurationS, embedLayout, type Box } from '../../lib/posts/embed-layout';
 import { createNavArrows } from '../../lib/playlist/nav-arrows';
+import { watchPruned } from '../../lib/playlist/prune-watch';
 import { VIEW_STATE, type ViewState } from '../../lib/view/messages';
 import {
   PL_COMMAND,
@@ -441,9 +442,11 @@ async function main(): Promise<void> {
   }
   // Framed in the post's page (embedded), the page has the arrows.
   if (!embedded) {
-    createNavArrows((step) => {
+    const nav = createNavArrows((step) => {
       browser.runtime.sendMessage({ type: PL_COMMAND, op: step }).catch(() => undefined);
-    }).update(entry.index > 0);
+    });
+    nav.update(entry.index > 0);
+    if (entry.url) watchPruned(entry.url, (pruned) => nav.setPruned(pruned));
   }
   void showPoster(entry.ads ?? DEFAULT_AD_ITEMS, entry.gen);
   const result = parsePostResult(await browser.runtime.sendMessage({ type: PL_POST, gen: entry.gen }).catch(() => null));

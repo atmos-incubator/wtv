@@ -24,6 +24,9 @@
  *     PL_COMMAND { op: 'start', playlistId, index, tv, shuffle, loop }   plays in a new tab
  *                (index null: from the top, or a random entry when shuffling)
  *     PL_COMMAND { op: 'next' | 'previous' | 'stop' | 'resume' | 'reshuffle', tabId }
+ *     PL_COMMAND { op: 'prune' | 'unprune', tabId }   the playing entry, in every playlist (prune.ts);
+ *                                                     prune moves on to the next entry
+ *     (also from the entry's own page and the card page: the 🗑 over it; the tab is the sender's)
  *     PL_STATE   { tabId }          → RunnerSummary | null
  *     PL_RUNS                         → RunSummary[]   every playlist playing, in any tab
  *
@@ -49,12 +52,14 @@ export const PL_PAGE_POST = 'wtv/playlist/page-post';
 export const MEDIA_EVENTS = ['playing', 'near-end', 'ended', 'blocked', 'gone'] as const;
 export type MediaEvent = (typeof MEDIA_EVENTS)[number];
 
-export const STEP_OPS = ['next', 'previous', 'stop', 'resume', 'reshuffle'] as const;
+export const STEP_OPS = ['next', 'previous', 'stop', 'resume', 'reshuffle', 'prune', 'unprune'] as const;
 export type StepOp = (typeof STEP_OPS)[number];
 
 /** What a frame needs to know about the entry it's showing. */
 export interface EntryInfo {
   gen: number;
+  /** The entry's URL in the playlist (the 🗑 over it shows whether it's pruned). */
+  url: string;
   index: number;
   total: number;
   playlist: string;
@@ -217,13 +222,14 @@ export function parsePlaylistApply(raw: unknown): PlaylistApply | null {
 
 export function parseEntryInfo(raw: unknown): EntryInfo | null {
   if (!isObj(raw)) return null;
-  const { gen, index, total, playlist, title, startS, endS, ads, view, show, speed, volume } = raw;
+  const { gen, url, index, total, playlist, title, startS, endS, ads, view, show, speed, volume } = raw;
   const seconds = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
   const program = (v: unknown) =>
     Array.isArray(v) ? v.map(parseProgramItem).filter((i): i is ProgramItem => i !== null) : null;
   if (!isIndex(gen) || !isIndex(index) || !isIndex(total) || typeof playlist !== 'string') return null;
   return {
     gen,
+    url: typeof url === 'string' ? url : '',
     index,
     total,
     playlist,

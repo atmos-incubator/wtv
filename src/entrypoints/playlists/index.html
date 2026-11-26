@@ -14,6 +14,7 @@
         <p id="empty" class="note" hidden>No playlists yet. Make one, or right-click any page → Add to Wtv playlist.</p>
         <h2 id="builtin-heading" class="list-heading" hidden>Built in</h2>
         <ul id="builtin-list" class="list" aria-labelledby="builtin-heading" hidden></ul>
+        <ul id="pruned-list" class="list pruned-list" aria-label="Pruned entries, from every playlist"></ul>
 
         <div class="backup">
           <h2 class="list-heading">Backup</h2>
@@ -53,7 +54,7 @@
           <button id="copy" type="button">Copy text</button>
           <button id="delete" type="button" class="danger">Delete</button>
         </div>
-        <p id="builtin-note" class="note" hidden>Built in: read-only, and updated with Wtv. Duplicate it to make your own copy to edit.</p>
+        <p id="builtin-note" class="note" hidden></p>
         <p id="status" class="status" aria-live="polite"></p>
 
         <div class="columns">

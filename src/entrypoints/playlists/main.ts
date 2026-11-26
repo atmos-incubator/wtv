@@ -3,6 +3,11 @@
  * Duplicate to edit); backup / restore of everything. The text is the playlist; the
  * entries column is a live preview of what it parses to, filled in from the media library
  * (durations, thumbnails, titles, gone entries) for entries that have played.
+ *
+ * Pruned entries (lib/playlist/prune.ts) are struck through in the text and the entries,
+ * in every playlist, with Restore; any entry can be pruned from here too (🗑). The text
+ * itself never changes. The Pruned playlist, last in the sidebar, is all of them, made
+ * from the pruned entries whenever they change (read-only).
  */
 import './style.css';
 import { browser } from 'wxt/browser';
@@ -33,6 +38,7 @@ import {
   compilePlaylist,
   isMediaView,
   parsePlaylist,
+  renderEntry,
   serializePlaylist,
   withoutEntries,
   type CompiledPlaylist,
@@ -40,6 +46,19 @@ import {
 import { PARTIAL_ACCESS_NOTE, playPlaylist } from '../../lib/playlist/play';
 import type { BuiltinPlaylist } from '../../lib/playlist/builtin';
 import { BUILTIN_PLAYLISTS } from '../../lib/playlist/builtin-bundle';
+import {
+  PRUNED_PLAYLIST_ID,
+  PRUNED_PLAYLIST_NAME,
+  entryLine,
+  isPruned,
+  loadPruned,
+  parsePruned,
+  pruneEntry,
+  prunedPlaylistText,
+  prunedRecord,
+  restoreEntry,
+  type PrunedStore,
+} from '../../lib/playlist/prune';
 import {
   deletePlaylist,
   listPlaylists,
@@ -65,6 +84,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const list = $<HTMLUListElement>('list');
 const builtinHeading = $('builtin-heading');
 const builtinList = $<HTMLUListElement>('builtin-list');
+const prunedList = $<HTMLUListElement>('pruned-list');
 const builtinNote = $('builtin-note');
 const backupStatus = $('backup-status');
 const importFile = $<HTMLInputElement>('import-file');
@@ -90,8 +110,17 @@ const lineLink = linkLines(textInput, (line) => {
   entriesList.querySelectorAll(':scope > li').forEach((li, i) => li.classList.toggle('hl', i === index));
 });
 
-type AnyPlaylist = StoredPlaylist | BuiltinPlaylist;
+/** The Pruned playlist, as the pruned entries are now. */
+interface PrunedView {
+  id: typeof PRUNED_PLAYLIST_ID;
+  name: string;
+  text: string;
+}
+type AnyPlaylist = StoredPlaylist | BuiltinPlaylist | PrunedView;
 const isBuiltin = (p: AnyPlaylist | null): p is BuiltinPlaylist => p !== null && 'builtin' in p;
+const isPrunedView = (p: AnyPlaylist | null): p is PrunedView => p?.id === PRUNED_PLAYLIST_ID;
+/** A built-in or the Pruned playlist: no Save, Delete or edits. */
+const isReadOnly = (p: AnyPlaylist | null): boolean => isBuiltin(p) || isPrunedView(p);
 
 let playlists: StoredPlaylist[] = [];
 /** Selector overrides: whether a site's posts are read from their pages (describeCard). */
@@ -103,8 +132,15 @@ let compiled: CompiledPlaylist = compilePlaylist(parsePlaylist(''));
 let lines = { shuffle: false, loop: false };
 /** The media library, with its cached thumbnails. */
 const library = new LibraryView();
+/** Entries pruned from play, in every playlist. */
+let pruned: PrunedStore = {};
+
+function prunedView(): PrunedView {
+  return { id: PRUNED_PLAYLIST_ID, name: PRUNED_PLAYLIST_NAME, text: prunedPlaylistText(pruned) };
+}
 
 function current(): AnyPlaylist | null {
+  if (currentId === PRUNED_PLAYLIST_ID) return prunedView();
   return playlists.find((p) => p.id === currentId) ?? BUILTIN_PLAYLISTS.find((p) => p.id === currentId) ?? null;
 }
 
@@ -188,6 +224,28 @@ function renderList(): void {
   empty.hidden = playlists.length > 0;
   builtinList.replaceChildren(...BUILTIN_PLAYLISTS.map(playlistItem));
   builtinHeading.hidden = builtinList.hidden = BUILTIN_PLAYLISTS.length === 0;
+  prunedList.replaceChildren(playlistItem(prunedView()));
+}
+
+/** Prune an entry of the open playlist (its line as it is in the text now), or bring it back. */
+async function togglePruned(index: number, on: boolean): Promise<void> {
+  const p = current();
+  const e = compiled.entries[index];
+  if (!p || !e) return;
+  const label = `“${e.title ?? library.recordFor(e.url)?.title ?? e.url}”`;
+  if (on) {
+    await pruneEntry(local, {
+      url: e.url,
+      title: e.title ?? library.recordFor(e.url)?.title ?? null,
+      line: entryLine(textInput.value, index, e.url) ?? renderEntry(e.url, e.title),
+      from: { id: p.id, name: nameInput.value.trim() || p.name },
+      prunedAt: Date.now(),
+    });
+    setStatus(`Pruned ${label}: every playlist skips it now. Restore brings it back.`);
+  } else {
+    await restoreEntry(local, e.url);
+    setStatus(`Restored ${label}: it plays again, in every playlist.`);
+  }
 }
 
 function renderPreview(): void {
@@ -201,6 +259,9 @@ function renderPreview(): void {
   const gone: number[] = [];
   const shown = current();
   const placeholder = isBuiltin(shown) ? shown.cover : null;
+  /** In the Pruned playlist every entry is; it says where each came from instead. */
+  const reviewing = isPrunedView(shown);
+  const struck = new Set<number>();
   if (compiled.entries.length === 0) {
     entriesList.replaceChildren(el('p', 'note', 'No entries yet.'));
   } else {
@@ -214,8 +275,14 @@ function renderPreview(): void {
         }
         const record = library.recordFor(e.url);
         const length = entryLengthS(e, record?.durationS ?? null);
-        lengths.push(length);
+        const isOut = isPruned(pruned, e.url);
+        if (isOut && !reviewing) struck.add(e.line);
+        else lengths.push(length);
         const meta: string[] = [];
+        if (reviewing) {
+          const r = prunedRecord(pruned, e.url);
+          if (r) meta.push(`pruned ${new Date(r.prunedAt).toLocaleDateString()}${r.from ? ` from ${r.from.name}` : ''}`);
+        } else if (isOut) meta.push('Pruned: every playlist skips it');
         if (record?.status === 'gone') {
           gone.push(i);
           meta.push('Unavailable');
@@ -238,6 +305,7 @@ function renderPreview(): void {
         if (isMediaView(e.view)) meta.push(describeProgram('ads', e.ads, e.ads !== null && e.ads === compiled.defaultAds));
         const li = el('li');
         li.classList.toggle('gone', record?.status === 'gone');
+        li.classList.toggle('pruned', isOut && !reviewing);
         // Hover: its line stands out in the text; a click (not on ▶ / ↗) scrolls the text to it.
         li.addEventListener('mouseenter', () => lineLink.highlight(e.line));
         li.addEventListener('mouseleave', () => lineLink.highlight(null));
@@ -253,6 +321,13 @@ function renderPreview(): void {
         play.addEventListener('click', () => void playFrom(i));
         const actions = el('span', 'entry-actions');
         actions.append(play);
+        const prune = el('button', isOut ? 'restore' : 'prune', isOut ? 'Restore' : '🗑');
+        prune.type = 'button';
+        prune.title = isOut
+          ? 'Bring it back: it plays again, in every playlist'
+          : 'Prune: skip it in every playlist from now on (the text stays as it is)';
+        prune.setAttribute('aria-label', `${isOut ? 'Restore' : 'Prune'} entry ${i + 1}`);
+        prune.addEventListener('click', () => void togglePruned(i, !isOut));
         // Just the page, in a tab of its own (no playlist, no TV): for looking at one entry.
         if (/^https?:\/\//i.test(e.url)) {
           const open = Object.assign(el('a', 'button', '↗'), { href: e.url, target: '_blank', rel: 'noopener' });
@@ -260,6 +335,8 @@ function renderPreview(): void {
           open.setAttribute('aria-label', `Open entry ${i + 1} on its own`);
           actions.append(open);
         }
+        // Pruned or not: the text stays as it is. Last, so ▶ and ↗ keep their places.
+        actions.append(prune);
         li.append(
           thumbnail(record, placeholder),
           el('span', 'entry-title', e.title ?? record?.title ?? e.url),
@@ -270,8 +347,12 @@ function renderPreview(): void {
       }),
     );
   }
-  lengthNote.textContent = describeLength(playlistLength(lengths), compiled.entries.length);
-  removeGone.hidden = gone.length === 0 || isBuiltin(current());
+  lineLink.strike(struck);
+  const playable = compiled.entries.length - struck.size;
+  const length = describeLength(playlistLength(lengths), playable);
+  lengthNote.textContent =
+    struck.size === 0 ? length : playable === 0 ? `All ${struck.size} entries are pruned` : `${length} · ${struck.size} pruned, skipped`;
+  removeGone.hidden = gone.length === 0 || isReadOnly(current());
   removeGone.textContent = `Remove gone entries (${gone.length})`;
   removeGone.dataset.entries = gone.join(',');
   $<HTMLButtonElement>('play').disabled = compiled.entries.length === 0;
@@ -281,12 +362,15 @@ function renderEditor(): void {
   const p = current();
   editor.hidden = !p;
   if (!p) return;
-  const builtin = isBuiltin(p);
+  const readOnly = isReadOnly(p);
   nameInput.value = p.name;
   textInput.value = p.text;
-  nameInput.readOnly = textInput.readOnly = builtin;
-  builtinNote.hidden = !builtin;
-  $('save').hidden = $('delete').hidden = builtin;
+  nameInput.readOnly = textInput.readOnly = readOnly;
+  builtinNote.hidden = !readOnly;
+  builtinNote.textContent = isPrunedView(p)
+    ? 'Every entry you pruned, from any playlist: they’re skipped everywhere else. Play this to review them; Restore (or the 🗑 over a playing entry) brings one back.'
+    : 'Built in: read-only, and updated with Wtv. Duplicate it to make your own copy to edit.';
+  $('save').hidden = $('delete').hidden = readOnly;
   setDirty(false);
   setStatus('');
   renderPreview();
@@ -313,7 +397,7 @@ async function select(id: string): Promise<void> {
 
 async function save(): Promise<StoredPlaylist | null> {
   const p = current();
-  if (!p || isBuiltin(p)) return null;
+  if (!p || isReadOnly(p)) return null;
   const saved = await savePlaylist(local, { id: p.id, name: nameInput.value, text: textInput.value });
   setDirty(false);
   await refresh();
@@ -341,7 +425,7 @@ $('duplicate').addEventListener('click', () => {
     setDirty(false);
     await refresh();
     await select(copy.id);
-    setStatus(isBuiltin(p) ? 'Your own copy: edit away.' : 'Duplicated.');
+    setStatus(isReadOnly(p) ? 'Your own copy: edit away.' : 'Duplicated.');
   })();
 });
 
@@ -358,13 +442,16 @@ $('export').addEventListener('click', () => {
       playlists: await loadPlaylistStore(local),
       overrides: await loadOverrideStore(local),
       settings: parseSettings(await readKey<unknown>(local, KEYS.settings, undefined)),
+      pruned: await loadPruned(local),
     });
     const url = URL.createObjectURL(new Blob([`${JSON.stringify(backup, null, 2)}\n`], { type: 'application/json' }));
     const a = Object.assign(document.createElement('a'), { href: url, download: backupFileName() });
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
     const n = backup.playlists.length;
-    setBackupStatus(`Exported ${n} playlist${n === 1 ? '' : 's'}, your selectors and settings. Pictures aren’t included.`);
+    setBackupStatus(
+      `Exported ${n} playlist${n === 1 ? '' : 's'}, your selectors, settings and pruned entries. Pictures aren’t included.`,
+    );
   })().catch((err: unknown) => setBackupStatus(`Couldn’t export: ${String(err)}`, true));
 });
 
@@ -395,6 +482,7 @@ importFile.addEventListener('change', () => {
         playlists: await loadPlaylistStore(local),
         overrides: await loadOverrideStore(local),
         settings: parseSettings(await readKey<unknown>(local, KEYS.settings, undefined)),
+        pruned: await loadPruned(local),
       },
       parsed.backup,
     );
@@ -407,12 +495,13 @@ importFile.addEventListener('change', () => {
     await savePlaylistStore(local, plan.next.playlists);
     await saveOverrideStore(local, plan.next.overrides);
     await writeKey(local, KEYS.settings, plan.next.settings);
+    if (plan.prunedAdded) await writeKey(local, KEYS.pruned, plan.next.pruned);
     setDirty(false);
     await refresh();
     renderEditor();
     const n = plan.added.length + plan.replaced.length;
     setBackupStatus(
-      `Imported ${n} playlist${n === 1 ? '' : 's'}${plan.overrides.length ? ', selectors' : ''}${plan.settingsChanged ? ', settings' : ''}.` +
+      `Imported ${n} playlist${n === 1 ? '' : 's'}${plan.overrides.length ? ', selectors' : ''}${plan.settingsChanged ? ', settings' : ''}${plan.prunedAdded ? `, ${plan.prunedAdded} pruned` : ''}.` +
         (parsed.warnings.length ? ` ${parsed.warnings.length} item(s) skipped.` : ''),
       parsed.warnings.length > 0,
     );
@@ -493,6 +582,18 @@ window.addEventListener('beforeunload', (e) => {
   if (dirty) e.preventDefault();
 });
 
+// Pruned or brought back (here, over a playing entry, or by the page API).
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local' || !(KEYS.pruned in changes)) return;
+  pruned = parsePruned(changes[KEYS.pruned]!.newValue);
+  renderList();
+  const p = current();
+  if (!p) return;
+  // The Pruned playlist is made from them: its text changes (it's never edited here).
+  if (isPrunedView(p)) textInput.value = p.text;
+  renderPreview();
+});
+
 // Selectors saved in the side panel change where cards come from.
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local' || !(KEYS.siteOverrides in changes)) return;
@@ -510,7 +611,7 @@ browser.storage.onChanged.addListener((changes, area) => {
 function carryVolumeChange(change: { oldValue?: unknown; newValue?: unknown }): void {
   const id = currentId;
   const p = current();
-  if (!id || !p || isBuiltin(p)) return;
+  if (!id || !p || isReadOnly(p)) return;
   const textOf = (store: unknown) => {
     const entry = (store as Record<string, { text?: unknown } | undefined> | null | undefined)?.[id];
     return typeof entry?.text === 'string' ? entry.text : null;
@@ -553,7 +654,7 @@ if (DEV_TOOLS) {
   reload.addEventListener('click', () => {
     reload.disabled = true;
     const p = current();
-    const draft = dirty && p && !isBuiltin(p) ? { id: p.id, name: nameInput.value, text: textInput.value } : null;
+    const draft = dirty && p && !isReadOnly(p) ? { id: p.id, name: nameInput.value, text: textInput.value } : null;
     // Nothing to lose now: the draft goes with the note.
     setDirty(false);
     void reloadKeepingPages(draft).catch((err: unknown) => {
@@ -580,6 +681,7 @@ void library
   .load()
   .then(async () => {
     overrides = await loadOverrideStore(local).catch(() => ({}));
+    pruned = await loadPruned(local).catch(() => ({}));
   })
   .then(refresh)
   .then(renderEditor)

@@ -91,3 +91,31 @@ describe('planImport', () => {
     expect(describePlan(plan)).toBe('Nothing to change: everything already matches the backup.');
   });
 });
+
+describe('pruned entries in backups', () => {
+  const entry = (url: string, prunedAt: number) => ({ url, title: null, line: url, from: null, prunedAt });
+
+  it('exports them, newest first, and adds the backup’s that aren’t pruned here', () => {
+    const backup = makeBackup({
+      ...state,
+      pruned: { 'a.com/1': entry('https://a.com/1', 1), 'a.com/2': entry('https://www.a.com/2', 5) },
+    });
+    expect(backup.pruned.map((p) => p.url)).toEqual(['https://www.a.com/2', 'https://a.com/1']);
+    const parsed = parseBackup(JSON.parse(JSON.stringify({ ...backup, pruned: [...backup.pruned, { url: 'nope' }] })));
+    expect(parsed.ok && parsed.backup.pruned).toEqual(backup.pruned);
+
+    const plan = planImport({ ...state, pruned: { 'a.com/1': entry('https://a.com/1', 9) } }, backup);
+    expect(plan.prunedAdded).toBe(1);
+    expect(Object.keys(plan.next.pruned ?? {}).sort()).toEqual(['a.com/1', 'a.com/2']);
+    // What's here stays as it is.
+    expect(plan.next.pruned?.['a.com/1']?.prunedAt).toBe(9);
+    expect(planChangesAnything(plan)).toBe(true);
+    expect(describePlan(plan)).toContain('Prune 1 more entry, as the backup does.');
+  });
+
+  it('reads backups from before pruning', () => {
+    const { pruned: _, ...old } = makeBackup(state);
+    const parsed = parseBackup(JSON.parse(JSON.stringify(old)));
+    expect(parsed.ok && parsed.backup.pruned).toEqual([]);
+  });
+});

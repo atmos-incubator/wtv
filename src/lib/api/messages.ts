@@ -43,6 +43,8 @@ export interface ApiRunState {
   shuffle: boolean;
   loop: boolean;
   lap: number;
+  /** The entry is pruned (prune()): every playlist skips it, except when it's asked for. */
+  pruned: boolean;
   tabId: number;
   windowId: number;
 }
@@ -53,6 +55,16 @@ export interface ApiState extends ApiRunState {
   paused: boolean | null;
   maximized: boolean;
   tv: boolean;
+}
+
+/** `wtv.pruned()`: an entry taken out of play, in every playlist. */
+export interface ApiPrunedInfo {
+  url: string;
+  title: string | null;
+  /** The playlist it was pruned from; null: by URL. */
+  playlist: { id: string; name: string } | null;
+  /** ms since the epoch. */
+  prunedAt: number;
 }
 
 export interface ApiPlaylistInfo {

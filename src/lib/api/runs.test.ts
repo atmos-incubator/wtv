@@ -41,6 +41,7 @@ describe('API runs', () => {
         { playlistId: 'p', name: 'P', index: 1, entry: 4, total: 9, title: 't', url: 'https://x/', detached: false, shuffle: true, loop: false, lap: 1 },
         10,
         5,
+        true,
       ),
     ).toEqual({
       playlist: { id: 'p', name: 'P' },
@@ -53,6 +54,7 @@ describe('API runs', () => {
       shuffle: true,
       loop: false,
       lap: 1,
+      pruned: true,
       tabId: 10,
       windowId: 5,
     });

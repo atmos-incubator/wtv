@@ -35,6 +35,9 @@ export const API_METHODS = [
   'focus',
   'state',
   'playlists',
+  'prune',
+  'unprune',
+  'pruned',
 ] as const;
 export type ApiMethod = (typeof API_METHODS)[number];
 

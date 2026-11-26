@@ -66,7 +66,7 @@ export function withoutTab(runs: ApiRuns, tabId: number): ApiRuns {
   return out;
 }
 
-export function runState(summary: RunnerSummary, tabId: number, windowId: number): ApiRunState {
+export function runState(summary: RunnerSummary, tabId: number, windowId: number, pruned: boolean): ApiRunState {
   return {
     playlist: { id: summary.playlistId, name: summary.name },
     position: summary.index,
@@ -78,6 +78,7 @@ export function runState(summary: RunnerSummary, tabId: number, windowId: number
     shuffle: summary.shuffle,
     loop: summary.loop,
     lap: summary.lap,
+    pruned,
     tabId,
     windowId,
   };

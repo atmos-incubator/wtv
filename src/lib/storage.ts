@@ -42,6 +42,8 @@ export const KEYS = {
   runner: 'wtv.runner',
   /** Record<tabId, TvState> (session): tabs in TV mode (fullscreen window + maximized video). */
   tvMode: 'wtv.tvMode',
+  /** PrunedStore (local): entries taken out of play, in every playlist (src/lib/playlist/prune.ts). */
+  pruned: 'wtv.pruned',
   /** Record<tabId, true> (session): tabs the user maximized; a playlist's next entries maximize too. */
   maximizeKept: 'wtv.maximizeKept',
   /** string[] (local): hosts whose pages get the page API, `window.wtv` (src/lib/api/sites.ts). */

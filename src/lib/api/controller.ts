@@ -13,16 +13,22 @@
  * asks: it reports the sites it lacks (`missingAccess`), which play without end
  * detection (use next()). Pressing Play once on the playlists page grants them.
  *
- * Events: the runner's state (storage.session) changing for a player tab → `state` with
- * the new ApiRunState (null: finished, stopped, or the window closed) to the page.
+ * Pruning (playlist/prune.ts): `prune()` / `unprune()` act on the playing entry, like its
+ * 🗑 (pruning it moves on), or on any URL given; `pruned()` lists them.
+ *
+ * Events: the runner's state (storage.session) changing for a player tab, or the pruned
+ * entries (local) changing whether its entry is one → `state` with the new ApiRunState
+ * (null: finished, stopped, or the window closed) to the page.
  */
 import { browser } from 'wxt/browser';
 import { browserAreas } from '../browser-storage';
-import { BUILTIN_PLAYLISTS, getBuiltinPlaylist } from '../playlist/builtin-bundle';
-import { compilePlaylist, parsePlaylist } from '../playlist/format';
+import { BUILTIN_PLAYLISTS } from '../playlist/builtin-bundle';
+import { compilePlaylist, parsePlaylist, renderEntry } from '../playlist/format';
+import { getAnyPlaylist, listSourcePlaylists, prunedPlaylist } from '../playlist/lookup';
 import { entryAccess } from '../playlist/play';
+import { findEntry, isPruned, loadPruned, pruneEntry, pruneKey, prunedList, restoreEntry, type PrunedStore } from '../playlist/prune';
 import { runnerSummary, startPlaylist, stepPlaylist, summarize, type RunnerState } from '../playlist/runner';
-import { getPlaylist, listPlaylists } from '../playlist/store';
+import { listPlaylists } from '../playlist/store';
 import { loadOverrideStore } from '../sites/override-store';
 import { KEYS } from '../storage';
 import { playerViewState, setMaximized, setMuted, setPlaying, setTvMode, togglePlaying } from '../view/controller';
@@ -34,6 +40,7 @@ import {
   parseWindowBounds,
   type ApiEvent,
   type ApiPlaylistInfo,
+  type ApiPrunedInfo,
   type ApiResult,
   type ApiRunState,
   type ApiState,
@@ -80,19 +87,24 @@ async function requirePlayer(controller: number): Promise<number> {
   return tab;
 }
 
+/** Your own, the built-ins, and the Pruned playlist (resolved like a built-in). */
 async function allPlaylists(): Promise<(PlaylistRef & { text: string })[]> {
   const own = await listPlaylists(local());
+  const pruned = await prunedPlaylist(local());
   return [
     ...own.map((p) => ({ id: p.id, name: p.name, builtin: false, text: p.text })),
     ...BUILTIN_PLAYLISTS.map((p) => ({ id: p.id, name: p.name, builtin: true, text: p.text })),
+    { id: pruned.id, name: pruned.name, builtin: true, text: pruned.text },
   ];
 }
+
+const loadPrunedStore = (): Promise<PrunedStore> => loadPruned(local()).catch(() => ({}));
 
 async function runStateOf(tabId: number): Promise<ApiRunState | null> {
   const summary = await runnerSummary(tabId);
   if (!summary) return null;
   const tab = await browser.tabs.get(tabId).catch(() => null);
-  return tab ? runState(summary, tabId, tab.windowId) : null;
+  return tab ? runState(summary, tabId, tab.windowId, isPruned(await loadPrunedStore(), summary.url)) : null;
 }
 
 async function play(controller: number, args: unknown[]): Promise<ApiRunState & { missingAccess: string[] }> {
@@ -101,7 +113,7 @@ async function play(controller: number, args: unknown[]): Promise<ApiRunState & 
   const resolved = resolvePlaylist(args[0], await allPlaylists());
   if (!resolved.ok) throw new Error(resolved.error);
 
-  const playlist = getBuiltinPlaylist(resolved.id) ?? (await getPlaylist(local(), resolved.id));
+  const playlist = await getAnyPlaylist(local(), resolved.id);
   if (!playlist) throw new Error(`no playlist ${resolved.id}`);
   const compiled = compilePlaylist(parsePlaylist(playlist.text));
   if (compiled.entries.length === 0) throw new Error(`"${playlist.name}" has no entries`);
@@ -158,6 +170,40 @@ async function playlists(): Promise<ApiPlaylistInfo[]> {
   }));
 }
 
+/**
+ * prune() / unprune(): the playing entry (pruning it moves on, like its 🗑), else the one
+ * at `url`, which needn't be in any playlist. Resolves to the run's state.
+ */
+async function setPruned(controller: number, args: unknown[], on: boolean): Promise<ApiRunState | null> {
+  const method = on ? 'prune' : 'unprune';
+  const url = args[0];
+  if (url !== undefined && (typeof url !== 'string' || !pruneKey(url))) throw new Error(`${method}(url): url must be an http(s) address`);
+  const tab = url === undefined ? await requirePlayer(controller) : await playerFor(controller);
+  const playing = tab === null ? null : await runnerSummary(tab);
+  if (tab !== null && playing && (url === undefined || pruneKey(url) === pruneKey(playing.url))) {
+    await stepPlaylist(tab, method);
+  } else if (typeof url === 'string') {
+    if (on) {
+      // Its line from the first playlist that has it, so the Pruned playlist plays it the same way.
+      const found = findEntry(await listSourcePlaylists(local()), url);
+      await pruneEntry(local(), {
+        url,
+        title: found?.title ?? null,
+        line: found?.line ?? renderEntry(url, null),
+        from: found?.from ?? null,
+        prunedAt: Date.now(),
+      });
+    } else {
+      await restoreEntry(local(), url);
+    }
+  }
+  return tab === null ? null : runStateOf(tab);
+}
+
+async function pruned(): Promise<ApiPrunedInfo[]> {
+  return prunedList(await loadPrunedStore()).map((p) => ({ url: p.url, title: p.title, playlist: p.from, prunedAt: p.prunedAt }));
+}
+
 function switchArg(args: unknown[], name: string): boolean {
   const on = parseSwitch(args[0], name);
   if (typeof on === 'string') throw new Error(on);
@@ -172,6 +218,11 @@ async function run(controller: number, method: ApiMethod, args: unknown[]): Prom
       return state(controller);
     case 'playlists':
       return playlists();
+    case 'prune':
+    case 'unprune':
+      return setPruned(controller, args, method === 'prune');
+    case 'pruned':
+      return pruned();
   }
   const tab = await requirePlayer(controller);
   switch (method) {
@@ -219,11 +270,13 @@ const lastSent = new Map<number, string>();
 
 async function pushState(store: Record<string, RunnerState>): Promise<void> {
   const runs = await loadRuns();
+  if (Object.keys(runs).length === 0) return;
+  const prunedStore = await loadPrunedStore();
   for (const [tab, apiRun] of Object.entries(runs)) {
     const tabId = Number(tab);
     const summary = summarize(store[tab]);
     const win = summary ? await browser.tabs.get(tabId).catch(() => null) : null;
-    const detail = summary && win ? runState(summary, tabId, win.windowId) : null;
+    const detail = summary && win ? runState(summary, tabId, win.windowId, isPruned(prunedStore, summary.url)) : null;
     const key = JSON.stringify(detail);
     if (lastSent.get(tabId) === key) continue;
     lastSent.set(tabId, key);
@@ -258,6 +311,15 @@ export function startApiController(): void {
     if (!change) return;
     const store = typeof change.newValue === 'object' && change.newValue !== null ? (change.newValue as Record<string, RunnerState>) : {};
     void pushState(store).catch((err: unknown) => console.warn('[wtv] page API state event failed:', err));
+  });
+
+  // Its entry pruned or brought back (anywhere): the page hears of it as a state change.
+  browser.storage.local.onChanged.addListener((changes) => {
+    if (!changes[KEYS.pruned]) return;
+    void (async () => {
+      const raw = (await browser.storage.session.get(KEYS.runner))[KEYS.runner];
+      await pushState(typeof raw === 'object' && raw !== null ? (raw as Record<string, RunnerState>) : {});
+    })().catch((err: unknown) => console.warn('[wtv] page API state event failed:', err));
   });
 
   browser.tabs.onRemoved.addListener((tabId) => {

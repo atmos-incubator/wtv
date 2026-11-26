@@ -139,6 +139,7 @@ describe('playlist messages', () => {
     expect(
       parseEntryInfo({
         gen: 1,
+        url: 'https://a.com/1',
         index: 0,
         total: 2,
         playlist: 'P',
@@ -148,6 +149,7 @@ describe('playlist messages', () => {
       }),
     ).toEqual({
       gen: 1,
+      url: 'https://a.com/1',
       index: 0,
       total: 2,
       playlist: 'P',

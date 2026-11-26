@@ -132,6 +132,12 @@ export function installPageApi(win: Window = window): void {
     focus: () => call('focus', []),
     state: () => call('state', []),
     playlists: () => call('playlists', []),
+    /** Take the playing entry (or the one at `url`) out of play in every playlist; the playing one moves on to the next. */
+    prune: (url?: string) => call('prune', optional(url)),
+    /** Bring the playing entry (or the one at `url`) back. */
+    unprune: (url?: string) => call('unprune', optional(url)),
+    /** Every pruned entry, newest first. */
+    pruned: () => call('pruned', []),
     on(name: ApiEventName, fn: Listener): () => void {
       if (!isApiEvent(name) || typeof fn !== 'function') throw new TypeError('wtv.on(name, fn): name is "state"');
       let set = listeners.get(name);

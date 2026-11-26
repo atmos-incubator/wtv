@@ -11,15 +11,22 @@
  *
  * Previous only from the second entry on; Next on the last entry finishes the playlist
  * (or starts the next lap), like the popup's.
+ *
+ * A 🗑 in the top-right corner prunes the entry (skipped in every playlist from now on:
+ * prune.ts) and moves on; on a pruned entry (the Pruned playlist, say) it's shown pressed,
+ * and brings it back. Unlike the arrows it can't be clicked while asleep: it would sit
+ * invisibly over the corner of the site's own header.
  */
 import { WTV_UI_ATTR } from '../ads/probe';
 import { onRestacked } from '../overlay/top-layer';
 
-export type NavStep = 'previous' | 'next';
+export type NavStep = 'previous' | 'next' | 'prune' | 'unprune';
 
 export interface NavArrows {
   /** Show Previous (not on the first entry). */
   update(canPrevious: boolean): void;
+  /** The entry is pruned (the 🗑 pressed); null: no 🗑. */
+  setPruned(pruned: boolean | null): void;
   /** The pointer moved (somewhere we can't see ourselves). */
   poke(): void;
   /** Out of the way (the selector picker is running). */
@@ -31,6 +38,9 @@ const AWAKE_MS = 2500;
 
 const ARROW = (d: string) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+const TRASH =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 const STYLE = `
   button {
@@ -57,6 +67,19 @@ const STYLE = `
   .awake button { opacity: 0.55; }
   button:hover, button:focus-visible { opacity: 1; background: rgb(0 0 0 / 0.6); }
   svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.6)); }
+  .prune {
+    top: 16px;
+    right: 16px;
+    translate: none;
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    pointer-events: none;
+  }
+  .awake .prune, .prune:focus-visible { pointer-events: auto; }
+  .prune svg { width: 24px; height: 24px; }
+  .prune[aria-pressed='true'] { background: rgb(196 49 75 / 0.85); }
+  .prune[aria-pressed='true']:hover, .prune[aria-pressed='true']:focus-visible { background: rgb(196 49 75 / 1); }
 `;
 
 export function createNavArrows(onStep: (step: NavStep) => void): NavArrows {
@@ -72,13 +95,13 @@ export function createNavArrows(onStep: (step: NavStep) => void): NavArrows {
   style.textContent = STYLE;
   const box = document.createElement('div');
 
-  const make = (step: NavStep, label: string, path: string) => {
+  const make = (className: string, label: string, svg: string, step: () => NavStep) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = step === 'previous' ? 'prev' : 'next';
+    b.className = className;
     b.title = label;
     b.setAttribute('aria-label', label);
-    b.innerHTML = ARROW(path);
+    b.innerHTML = svg;
     // Keep the page from seeing these (players pause / open menus on clicks).
     for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
       b.addEventListener(type, (e) => e.stopPropagation(), { signal });
@@ -87,15 +110,17 @@ export function createNavArrows(onStep: (step: NavStep) => void): NavArrows {
       'click',
       () => {
         b.blur();
-        onStep(step);
+        onStep(step());
       },
       { signal },
     );
     return b;
   };
-  const prev = make('previous', 'Previous entry', 'M15 5l-7 7 7 7');
-  const next = make('next', 'Next entry', 'M9 5l7 7-7 7');
-  box.append(prev, next);
+  const prev = make('prev', 'Previous entry', ARROW('M15 5l-7 7 7 7'), () => 'previous');
+  const next = make('next', 'Next entry', ARROW('M9 5l7 7-7 7'), () => 'next');
+  const prune = make('prune', '', TRASH, () => (prune.getAttribute('aria-pressed') === 'true' ? 'unprune' : 'prune'));
+  prune.hidden = true;
+  box.append(prev, next, prune);
   root.append(style, box);
 
   let sleepTimer: ReturnType<typeof setTimeout> | undefined;
@@ -131,6 +156,15 @@ export function createNavArrows(onStep: (step: NavStep) => void): NavArrows {
   return {
     update(canPrevious) {
       prev.hidden = !canPrevious;
+    },
+    setPruned(pruned) {
+      prune.hidden = pruned === null;
+      prune.setAttribute('aria-pressed', String(pruned === true));
+      const label = pruned
+        ? 'Pruned: every playlist skips it. Click to bring it back'
+        : 'Prune: skip this in every playlist from now on (and go to the next)';
+      prune.title = label;
+      prune.setAttribute('aria-label', label);
     },
     poke: wake,
     suspend(on) {

@@ -7,6 +7,7 @@
  * is transparent): the same text in the same font, padding and wrapping, one element per
  * line, scrolled with it. The highlight is a background on a backdrop line, and line
  * positions are read from it too. It's rebuilt only when the text has changed since.
+ * Struck lines (pruned entries) get a line through them the same way.
  */
 
 export interface LineLink {
@@ -14,6 +15,8 @@ export interface LineLink {
   highlight(line: number | null): void;
   /** Scroll the text so the line is in the middle, caret at its start, and highlight (flash) it. */
   reveal(line: number): void;
+  /** Strike these lines through (0-based), and no others. */
+  strike(lines: ReadonlySet<number>): void;
 }
 
 const FLASH_MS = 1200;
@@ -33,6 +36,7 @@ export function linkLines(textarea: HTMLTextAreaElement, onHoverLine: (line: num
   let builtFor: string | null = null;
   let highlighted: number | null = null;
   let hovered: number | null = null;
+  let struck: ReadonlySet<number> = new Set();
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** The backdrop's text area as wide as the textarea's (its scrollbar takes room). */
@@ -61,8 +65,13 @@ export function linkLines(textarea: HTMLTextAreaElement, onHoverLine: (line: num
     const keep = highlighted;
     highlighted = null;
     mark(keep);
+    markStruck();
     fitWidth();
     sync();
+  }
+
+  function markStruck(): void {
+    Array.from(inner.children).forEach((el, i) => el.classList.toggle('struck', struck.has(i)));
   }
 
   function mark(line: number | null): void {
@@ -98,7 +107,7 @@ export function linkLines(textarea: HTMLTextAreaElement, onHoverLine: (line: num
   // Typing changes the layout: rebuilt on the next highlight or hover, but a shown
   // highlight must not sit on the wrong line meanwhile.
   textarea.addEventListener('input', () => {
-    if (highlighted !== null) ensure();
+    if (highlighted !== null || struck.size > 0) ensure();
   });
   new ResizeObserver(() => {
     fitWidth();
@@ -109,6 +118,11 @@ export function linkLines(textarea: HTMLTextAreaElement, onHoverLine: (line: num
     highlight(line) {
       ensure();
       mark(line);
+    },
+    strike(lines) {
+      struck = new Set(lines);
+      ensure();
+      markStruck();
     },
     reveal(line) {
       ensure();
