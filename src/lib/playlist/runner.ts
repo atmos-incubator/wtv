@@ -451,7 +451,7 @@ async function step(tabId: number, op: StepOp): Promise<void> {
       const entry = entryAt(state);
       if (!entry || !(await restoreEntry(browserAreas().local, entry.url))) return;
       console.info(`[wtv] restored ${entry.url}`);
-      await showToast(tabId, restoredToast(await entryName(entry)));
+      showToast(tabId, restoredToast(await entryName(entry)));
       return;
     }
     case 'reshuffle': {
@@ -488,10 +488,14 @@ export const restoredToast = (name: string): Toast => ({
   detail: 'It plays again in every playlist',
 });
 
-/** A confirmation over the entry playing in the tab: its page, or the card page. */
-export async function showToast(tabId: number, toast: Toast): Promise<void> {
-  await toTop(tabId, { type: PL_APPLY, op: 'toast', toast });
-  await browser.runtime.sendMessage({ type: PL_TOAST, tabId, toast }).catch(() => undefined);
+/**
+ * A confirmation over the entry playing in the tab: its page, or the card page. Not waited
+ * for: it's only a confirmation, and a page that's busy (a long task, a dialog) would hold
+ * up whatever it confirms.
+ */
+export function showToast(tabId: number, toast: Toast): void {
+  void toTop(tabId, { type: PL_APPLY, op: 'toast', toast });
+  void browser.runtime.sendMessage({ type: PL_TOAST, tabId, toast }).catch(() => undefined);
 }
 
 /**

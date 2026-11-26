@@ -74,6 +74,7 @@
   wtv.prune(); wtv.unprune();  // the playing entry, in every playlist (or pass a URL)
   await wtv.pruned();     // [{ url, title, playlist, prunedAt }]
   await wtv.assign('Meditation');  // add the playing entry to a playlist (name, keyword, else a new one)
+  await wtv.assign('Meditation', { url });  // that entry instead (nothing need be playing)
   wtv.on('state', (s) => …);  // also window 'wtv:state'
 }</pre>
         <p class="note">

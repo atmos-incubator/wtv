@@ -142,8 +142,11 @@ export function installPageApi(win: Window = window): void {
     unprune: (url?: string) => call('unprune', optional(url)),
     /** Every pruned entry, newest first. */
     pruned: () => call('pruned', []),
-    /** Add the playing entry to one of your playlists: by name or id, else the first whose name has it as a keyword, else a new one by that name. */
-    assign: (playlist: string) => call('assign', [playlist]),
+    /**
+     * Add the playing entry (options.url: that entry instead) to one of your playlists: by
+     * name or id, else the first whose name has it as a keyword, else a new one by that name.
+     */
+    assign: (playlist: string, options?: object) => call('assign', [playlist, ...optional(options)]),
     on(name: ApiEventName, fn: Listener): () => void {
       if (!isApiEvent(name) || typeof fn !== 'function') throw new TypeError('wtv.on(name, fn): name is "state"');
       let set = listeners.get(name);

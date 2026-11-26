@@ -57,7 +57,30 @@ export interface ApiState extends ApiRunState {
   tv: boolean;
 }
 
-/** `wtv.assign()`: the playing entry, added to one of your playlists (or already in it). */
+/** `wtv.assign(playlist, options)`'s options. `url`: that entry instead of the playing one. */
+export interface ApiAssignOptions {
+  url: string | null;
+}
+
+/** A string is what's wrong with them. */
+export function parseAssignOptions(raw: unknown): ApiAssignOptions | string {
+  if (raw === undefined || raw === null) return { url: null };
+  if (!isObj(raw)) return 'options must be an object';
+  const unknown = Object.keys(raw).filter((k) => k !== 'url');
+  if (unknown.length > 0) return `unknown option${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`;
+  if (raw.url === undefined || raw.url === null) return { url: null };
+  const url = typeof raw.url === 'string' ? raw.url.trim() : '';
+  // One playlist line: no spaces or `|` (they'd split it), and a web address.
+  if (!/^https?:\/\/[^\s|]+$/i.test(url) || url.length > 2000) return 'url must be an http(s) address';
+  try {
+    new URL(url);
+  } catch {
+    return 'url must be an http(s) address';
+  }
+  return { url };
+}
+
+/** `wtv.assign()`: the playing entry (or the one at `url`), added to one of your playlists (or already in it). */
 export interface ApiAssigned {
   playlist: { id: string; name: string };
   url: string;

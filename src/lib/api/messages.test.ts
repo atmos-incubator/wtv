@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { API_CALL, API_EVENT, DEFAULT_PLAY_OPTIONS, parseApiCall, parseApiEvent, parsePlayOptions, parseSkipSeconds, parseSwitch, parseWindowBounds } from './messages';
+import { API_CALL, API_EVENT, DEFAULT_PLAY_OPTIONS, parseApiCall, parseApiEvent, parseAssignOptions, parsePlayOptions, parseSkipSeconds, parseSwitch, parseWindowBounds } from './messages';
 
 describe('page API messages', () => {
   it('reads calls and events', () => {
@@ -53,6 +53,15 @@ describe('window bounds and switches', () => {
     expect(parseSwitch(undefined, 'tv')).toBe(true);
     expect(parseSwitch(false, 'tv')).toBe(false);
     expect(parseSwitch('off', 'tv')).toBe('tv() takes true or false');
+  });
+
+  it('reads assign()’s options', () => {
+    expect(parseAssignOptions(undefined)).toEqual({ url: null });
+    expect(parseAssignOptions({ url: ' https://a.com/v?x=1 ' })).toEqual({ url: 'https://a.com/v?x=1' });
+    expect(parseAssignOptions({ url: 'a.com/v' })).toBe('url must be an http(s) address');
+    expect(parseAssignOptions({ url: 'https://a.com/v | t=5' })).toBe('url must be an http(s) address');
+    expect(parseAssignOptions({ url: 'https://a.com/v', index: 2 })).toBe('unknown option: index');
+    expect(parseAssignOptions('https://a.com/v')).toBe('options must be an object');
   });
 
   it('reads jump(seconds) / rewind(seconds)', () => {

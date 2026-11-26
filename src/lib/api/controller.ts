@@ -28,7 +28,16 @@ import { browserAreas } from '../browser-storage';
 import { getRecord } from '../media-library/db';
 import { libraryKey } from '../media-library/record';
 import { BUILTIN_PLAYLISTS } from '../playlist/builtin-bundle';
-import { appendEntry, compilePlaylist, parseLine, parsePlaylist, renderEntry, serializePlaylist } from '../playlist/format';
+import {
+  appendEntry,
+  compilePlaylist,
+  parseLine,
+  parsePlaylist,
+  renderEntry,
+  serializePlaylist,
+  type EntryOption,
+} from '../playlist/format';
+import type { RunnerSummary } from '../playlist/messages';
 import { getAnyPlaylist, listSourcePlaylists, prunedPlaylist } from '../playlist/lookup';
 import { entryAccess } from '../playlist/play';
 import { PRUNED_PLAYLIST_NAME, entryLine, findEntry, isPruned, prunedRecord, loadPruned, pruneEntry, pruneKey, prunedList, restoreEntry, type PrunedStore } from '../playlist/prune';
@@ -49,6 +58,7 @@ import { playerViewState, setMaximized, setMuted, setPlaying, setTvMode, skipBy,
 import {
   API_EVENT,
   parseApiCall,
+  parseAssignOptions,
   parsePlayOptions,
   parseSkipSeconds,
   parseSwitch,
@@ -202,12 +212,7 @@ async function setPruned(controller: number, args: unknown[], on: boolean): Prom
     // Its line from the first playlist that has it, so the Pruned playlist plays it the same way.
     const found = findEntry(await listSourcePlaylists(local()), url);
     // For the toast: a title from the playlist, the pruned record or the media library.
-    const key = libraryKey(url);
-    const name =
-      found?.title ??
-      prunedRecord(await loadPrunedStore(), url)?.title ??
-      (key ? await getRecord(key).catch(() => null) : null)?.title ??
-      url;
+    const name = found?.title ?? (await knownTitle(url)) ?? url;
     if (on) {
       await pruneEntry(local(), {
         url,
@@ -219,19 +224,54 @@ async function setPruned(controller: number, args: unknown[], on: boolean): Prom
     }
     const changed = on || (await restoreEntry(local(), url));
     // Confirmed over the player, if there is one, though it's another entry.
-    if (tab !== null && changed) await showToast(tab, on ? prunedToast(name) : restoredToast(name));
+    if (tab !== null && changed) showToast(tab, on ? prunedToast(name) : restoredToast(name));
   }
   return tab === null ? null : runStateOf(tab);
 }
 
+/** A title Wtv knows for a URL outside any playlist: from the pruned entries or the media library. */
+async function knownTitle(url: string): Promise<string | null> {
+  const pruned = prunedRecord(await loadPrunedStore(), url)?.title;
+  if (pruned) return pruned;
+  const key = libraryKey(url);
+  return (key ? await getRecord(key).catch(() => null) : null)?.title ?? null;
+}
+
 /**
- * The playing entry, added to the end of one of your own playlists (not a built-in or the
- * Pruned playlist: their text isn't yours), as its line where it plays: title and options
- * (`t=`, `end=`, `vol=`, `view=`…) too. Already there (the same video from the same start
- * and end): left as it is. None of yours named anything like it: a new playlist, named as
- * asked, made only once something is playing to put in it.
+ * What assign() adds: the playing entry as its line where it plays (`url` null, or the
+ * same video); else the entry at `url` as the first playlist that has it writes it; else
+ * just the URL, with a title if Wtv knows one.
+ */
+async function entryToAssign(
+  url: string | null,
+  playing: RunnerSummary | null,
+): Promise<{ url: string; title: string | null; options: EntryOption[] }> {
+  const lineOf = (raw: string | null) => {
+    const parsed = raw ? parseLine(raw) : null;
+    return parsed?.kind === 'entry' ? parsed : null;
+  };
+  if (playing && (url === null || pruneKey(url) === pruneKey(playing.url))) {
+    const source = await getAnyPlaylist(local(), playing.playlistId);
+    const line = lineOf(source ? entryLine(source.text, playing.entry, playing.url) : null);
+    return { url: playing.url, title: line ? line.title : playing.title, options: line?.options ?? [] };
+  }
+  const at = url!;
+  const line = lineOf(findEntry(await listSourcePlaylists(local()), at)?.line ?? null);
+  if (line) return { url: line.url, title: line.title, options: line.options };
+  return { url: at, title: await knownTitle(at), options: [] };
+}
+
+/**
+ * The playing entry (or the one at `options.url`: entryToAssign), added to the end of one
+ * of your own playlists (not a built-in or the Pruned playlist: their text isn't yours),
+ * as its line where it plays: title and options (`t=`, `end=`, `vol=`, `view=`…) too.
+ * Already there (the same video from the same start and end): left as it is. None of yours
+ * named anything like it: a new playlist, named as asked, made only once there's an entry
+ * to put in it. Confirmed over the player, if there is one (not waited for).
  */
 async function assign(controller: number, args: unknown[]): Promise<ApiAssigned> {
+  const options = parseAssignOptions(args[1]);
+  if (typeof options === 'string') throw new Error(`assign(): ${options}`);
   const own = await listPlaylists(local());
   const resolved = resolveOwnPlaylist(
     args[0],
@@ -243,39 +283,38 @@ async function assign(controller: number, args: unknown[]): Promise<ApiAssigned>
     throw new Error('the Pruned playlist is made from what you prune: use wtv.prune()');
   }
   const target = resolved.ok ? own.find((p) => p.id === resolved.id)! : null;
-  const tab = await requirePlayer(controller);
-  const playing = await runnerSummary(tab);
-  if (!playing) throw new Error('nothing is playing (start a playlist with wtv.play())');
+  // With a URL, nothing needs to be playing.
+  const tab = options.url === null ? await requirePlayer(controller) : await playerFor(controller);
+  const playing = tab === null ? null : await runnerSummary(tab);
+  if (options.url === null && !playing) throw new Error('nothing is playing (start a playlist with wtv.play())');
 
-  const source = await getAnyPlaylist(local(), playing.playlistId);
-  const raw = source ? entryLine(source.text, playing.entry, playing.url) : null;
-  const parsed = raw ? parseLine(raw) : null;
-  const line = parsed?.kind === 'entry' ? parsed : null;
-  const title = line ? line.title : playing.title;
-  const entry = compilePlaylist(parsePlaylist(renderEntry(playing.url, title, line?.options ?? []))).entries[0];
-  const text = serializePlaylist(appendEntry(parsePlaylist(target?.text ?? ''), playing.url, title, line?.options ?? []));
+  const { url, title, options: entryOptions } = await entryToAssign(options.url, playing);
+  const entry = compilePlaylist(parsePlaylist(renderEntry(url, title, entryOptions))).entries[0];
+  const text = serializePlaylist(appendEntry(parsePlaylist(target?.text ?? ''), url, title, entryOptions));
 
-  const done = async (result: ApiAssigned): Promise<ApiAssigned> => {
+  const done = (result: ApiAssigned): ApiAssigned => {
     const where = `“${result.playlist.name}”`;
-    await showToast(tab, {
-      tone: 'assign',
-      text: result.created ? `Added to a new playlist, ${where}` : result.added ? `Added to ${where}` : `Already in ${where}`,
-      detail: title ?? playing.title ?? playing.url,
-    });
+    if (tab !== null) {
+      showToast(tab, {
+        tone: 'assign',
+        text: result.created ? `Added to a new playlist, ${where}` : result.added ? `Added to ${where}` : `Already in ${where}`,
+        detail: title ?? url,
+      });
+    }
     return result;
   };
   if (!target) {
     const made = await savePlaylist(local(), { name: String(args[0]), text });
-    console.info(`[wtv] page API: made playlist "${made.name}" with ${playing.url}`);
-    return done({ playlist: { id: made.id, name: made.name }, url: playing.url, title, added: true, created: true });
+    console.info(`[wtv] page API: made playlist "${made.name}" with ${url}`);
+    return done({ playlist: { id: made.id, name: made.name }, url, title, added: true, created: true });
   }
-  const result = { playlist: { id: target.id, name: target.name }, url: playing.url, title, created: false };
+  const result = { playlist: { id: target.id, name: target.name }, url, title, created: false };
   const there = compilePlaylist(parsePlaylist(target.text)).entries.some(
-    (e) => pruneKey(e.url) === pruneKey(playing.url) && e.startS === (entry?.startS ?? null) && e.endS === (entry?.endS ?? null),
+    (e) => pruneKey(e.url) === pruneKey(url) && e.startS === (entry?.startS ?? null) && e.endS === (entry?.endS ?? null),
   );
   if (there) return done({ ...result, added: false });
   await savePlaylist(local(), { id: target.id, name: target.name, text });
-  console.info(`[wtv] page API: added ${playing.url} to "${target.name}"`);
+  console.info(`[wtv] page API: added ${url} to "${target.name}"`);
   return done({ ...result, added: true });
 }
 
