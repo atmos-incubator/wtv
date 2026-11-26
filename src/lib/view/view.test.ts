@@ -10,6 +10,7 @@ import {
   isViewToken,
   newViewToken,
   parseFrameCandidate,
+  parseFrameVolume,
   parseViewApply,
   parseViewRequest,
   type FrameCandidate,
@@ -76,6 +77,12 @@ describe('view messages', () => {
     expect(parseViewApply({ type: VIEW_APPLY, op: 'skip', by: 'x' })).toBeNull();
     expect(parseViewApply({ type: VIEW_APPLY, op: 'skip', by: 1e9 })).toBeNull();
     expect(parseViewApply({ type: VIEW_APPLY, op: 'nope' })).toBeNull();
+    expect(parseViewApply({ type: VIEW_APPLY, op: 'set-volume', to: 0.6 })).toEqual({ type: VIEW_APPLY, op: 'set-volume', to: 0.6 });
+    expect(parseViewApply({ type: VIEW_APPLY, op: 'set-volume', to: null })).toEqual({ type: VIEW_APPLY, op: 'set-volume', to: null });
+    for (const to of [undefined, -0.1, 1.5, Number.NaN, '0.5']) expect(parseViewApply({ type: VIEW_APPLY, op: 'set-volume', to })).toBeNull();
+    expect(parseFrameVolume({ volume: 0.6, muted: true, afterAd: false })).toEqual({ volume: 0.6, muted: true, afterAd: false });
+    expect(parseFrameVolume({ volume: 0.6 })).toEqual({ volume: 0.6, muted: false, afterAd: false });
+    for (const bad of [null, true, {}, { volume: 2 }, { volume: Number.NaN }]) expect(parseFrameVolume(bad)).toBeNull();
   });
 
   it('parses frame candidates defensively', () => {

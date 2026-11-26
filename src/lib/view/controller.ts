@@ -33,7 +33,9 @@ import {
   VIEW_VERIFY,
   newViewToken,
   parseFrameCandidate,
+  parseFrameVolume,
   parseViewRequest,
+  type FrameVolume,
   type ViewApply,
   type ViewOp,
   type ViewState,
@@ -262,6 +264,17 @@ export async function setPlaying(tabId: number, playing: boolean): Promise<void>
 /** The page API: skip `by` seconds (± , at most an hour), like ← / → but any distance. */
 export async function skipBy(tabId: number, by: number): Promise<void> {
   await toPlaybackFrame(tabId, { type: VIEW_APPLY, op: 'skip', by });
+}
+
+/**
+ * The page API: set the show's volume (0–1), or read it (null), in the frame playing it.
+ * Null: no frame has a show (a page or card entry, or still loading).
+ */
+export async function showVolume(tabId: number, to: number | null): Promise<FrameVolume | null> {
+  const frameId = electFrame(await queryFrames(tabId), 'playback');
+  if (frameId === null) return null;
+  const msg: ViewApply = { type: VIEW_APPLY, op: 'set-volume', to };
+  return parseFrameVolume(await browser.tabs.sendMessage(tabId, msg, { frameId }).catch(() => null));
 }
 
 export function togglePlaying(tabId: number): Promise<void> {

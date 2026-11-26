@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { API_CALL, API_EVENT, DEFAULT_PLAY_OPTIONS, parseApiCall, parseApiEvent, parseAssignOptions, parsePlayOptions, parseSkipSeconds, parseSwitch, parseWindowBounds } from './messages';
+import { API_CALL, API_EVENT, DEFAULT_PLAY_OPTIONS, parseApiCall, parseApiEvent, parseAssignOptions, parsePlayOptions, parseSkipSeconds, parseSwitch, parseVolumeArg, parseWindowBounds, steppedVolume } from './messages';
 
 describe('page API messages', () => {
   it('reads calls and events', () => {
@@ -71,5 +71,24 @@ describe('window bounds and switches', () => {
     for (const bad of [0, -5, 3601, Number.NaN, '10', null]) {
       expect(parseSkipSeconds(bad, 'rewind')).toMatch(/^rewind\(seconds\): seconds must be/);
     }
+  });
+
+  it('reads volume(percent)', () => {
+    expect(parseVolumeArg(undefined)).toEqual({ kind: 'read' });
+    expect(parseVolumeArg(60)).toEqual({ kind: 'set', level: 0.6 });
+    expect(parseVolumeArg(0)).toEqual({ kind: 'set', level: 0 });
+    expect(parseVolumeArg(100)).toEqual({ kind: 'set', level: 1 });
+    expect(parseVolumeArg(33.3)).toEqual({ kind: 'set', level: 0.33 });
+    expect(parseVolumeArg('60%')).toEqual({ kind: 'set', level: 0.6 });
+    expect(parseVolumeArg(' 45 ')).toEqual({ kind: 'set', level: 0.45 });
+    expect(parseVolumeArg('+10')).toEqual({ kind: 'step', by: 0.1 });
+    expect(parseVolumeArg('-25%')).toEqual({ kind: 'step', by: -0.25 });
+    expect(parseVolumeArg(0.6)).toMatch(/under 1%; for 60%, pass 60$/);
+    for (const bad of [-1, 101, Number.NaN, '101', '+0', 'loud', '6 0', null, true, [60]]) {
+      expect(parseVolumeArg(bad)).toMatch(/^volume\(percent\): percent is 0 to 100/);
+    }
+    expect(steppedVolume(0.55, 0.1)).toBe(0.65);
+    expect(steppedVolume(0.95, 0.1)).toBe(1);
+    expect(steppedVolume(0.05, -0.1)).toBe(0);
   });
 });

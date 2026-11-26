@@ -229,6 +229,46 @@ export function parseSkipSeconds(raw: unknown, name: string): number | string {
   return raw;
 }
 
+/** What `volume(percent)` asks for. Levels are 0–1. */
+export type VolumeRequest = { kind: 'read' } | { kind: 'set'; level: number } | { kind: 'step'; by: number };
+
+const level2 = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 100) / 100;
+const VOLUME_USAGE = 'volume(percent): percent is 0 to 100 (like 60 or "60%"), or a step like "+10" or "-10"';
+
+/**
+ * `volume(percent)`: missing reads it; 0–100 (or "60%") sets it; "+10" / "-10" steps it.
+ * A number between 0 and 1 is refused: 0.6 is likelier a fraction than 0.6%. A string is what's wrong.
+ */
+export function parseVolumeArg(raw: unknown): VolumeRequest | string {
+  if (raw === undefined) return { kind: 'read' };
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0 || raw > 100) return VOLUME_USAGE;
+    if (raw > 0 && raw < 1) return `volume(percent): percent is 0 to 100, so ${raw} is under 1%; for ${Math.round(raw * 100)}%, pass ${Math.round(raw * 100)}`;
+    return { kind: 'set', level: level2(raw / 100) };
+  }
+  if (typeof raw !== 'string') return VOLUME_USAGE;
+  const m = /^\s*([+-])?\s*(\d{1,3}(?:\.\d+)?)\s*%?\s*$/.exec(raw);
+  const n = m ? Number(m[2]) : NaN;
+  if (!m || !(n <= 100)) return VOLUME_USAGE;
+  if (m[1]) return n === 0 ? VOLUME_USAGE : { kind: 'step', by: (m[1] === '-' ? -n : n) / 100 };
+  return { kind: 'set', level: level2(n / 100) };
+}
+
+/** `current` stepped `by` (both 0–1), within 0–1, to two places. */
+export function steppedVolume(current: number, by: number): number {
+  return level2(current + by);
+}
+
+/** `wtv.volume()`: the show's level now. */
+export interface ApiVolume {
+  /** 0–100. */
+  volume: number;
+  /** The video itself is muted (`mute()` mutes the tab, which this doesn't show). */
+  muted: boolean;
+  /** An ad is playing: the level is set once the show plays again. */
+  afterAd: boolean;
+}
+
 /** `tv(on)` / `mute(on)`: missing means on. */
 export function parseSwitch(raw: unknown, name: string): boolean | string {
   if (raw === undefined) return true;

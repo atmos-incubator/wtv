@@ -123,6 +123,8 @@ export function installPageApi(win: Window = window): void {
     jump: (seconds?: number) => call('jump', optional(seconds)),
     /** Skip back in the video, 30 seconds unless told otherwise. */
     rewind: (seconds?: number) => call('rewind', optional(seconds)),
+    /** The video's volume: 0–100 (or "60%") sets it, "+10" / "-10" steps it, nothing reads it. Kept as the entry's vol=. */
+    volume: (percent?: number | string) => call('volume', optional(percent)),
     /** Stop the playlist; the window stays on the page it was showing. */
     stop: () => call('stop', []),
     /** Stop the playlist and close its window. */

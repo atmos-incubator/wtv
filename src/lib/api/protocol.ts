@@ -28,6 +28,7 @@ export const API_METHODS = [
   'previous',
   'jump',
   'rewind',
+  'volume',
   'stop',
   'close',
   'maximize',

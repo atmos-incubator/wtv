@@ -33,6 +33,7 @@ import {
   isViewToken,
   parseViewApply,
   type FrameCandidate,
+  type FrameVolume,
   type ViewOp,
 } from './messages';
 import { setPlayback, togglePlayback } from './playback';
@@ -57,8 +58,11 @@ export interface ViewService {
   skip(direction: 'back' | 'forward'): void;
   /** The tab's show louder or quieter (through the background, like skip). */
   volume(direction: 'up' | 'down'): void;
-  /** This frame changed its show's volume (↑ / ↓): the new level, 0–1. */
-  onVolume(cb: (volume: number) => void): () => void;
+  /**
+   * This frame changed its show's volume (↑ / ↓, the page API's `volume()`): the new level,
+   * 0–1. `afterAd`: an ad is playing, so it's set once the show plays again.
+   */
+  onVolume(cb: (volume: number, afterAd: boolean) => void): () => void;
 }
 
 function typingIn(target: EventTarget | null): boolean {
@@ -97,7 +101,7 @@ export function startViewService(ctx: ContentScriptContext, agent: MediaAgent, a
   /** Primary key we last told the background about (TV mode maximizes on VIEW_READY). */
   let readyFor: string | null = null;
   const listeners = new Set<() => void>();
-  const volumeListeners = new Set<(volume: number) => void>();
+  const volumeListeners = new Set<(volume: number, afterAd: boolean) => void>();
   let settleTimers: ReturnType<typeof setTimeout>[] = [];
 
   function notify(): void {
@@ -275,9 +279,30 @@ export function startViewService(ctx: ContentScriptContext, agent: MediaAgent, a
           const to = volumeTarget(primary.volume(), msg.by);
           if (msg.by > 0 && primary.muted()) primary.setMuted(false);
           primary.setVolume(to);
-          for (const cb of volumeListeners) cb(to);
+          for (const cb of volumeListeners) cb(to, false);
         }
         sendResponse(true);
+        break;
+      }
+      case 'set-volume': {
+        // The page API: a level, or null to read it. During an ad it's for the show, after.
+        const primary = agent.primary();
+        if (!primary) {
+          sendResponse(null);
+          break;
+        }
+        const afterAd = Boolean(ads.status()?.active);
+        if (msg.to !== null && !afterAd) {
+          if (msg.to > 0 && primary.muted()) primary.setMuted(false);
+          primary.setVolume(msg.to);
+        }
+        if (msg.to !== null) for (const cb of volumeListeners) cb(msg.to, afterAd);
+        const answer: FrameVolume = {
+          volume: msg.to !== null && afterAd ? msg.to : Math.round(primary.volume() * 100) / 100,
+          muted: primary.muted(),
+          afterAd: msg.to !== null && afterAd,
+        };
+        sendResponse(answer);
         break;
       }
       case 'candidate':

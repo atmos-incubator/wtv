@@ -194,8 +194,12 @@ export interface PlaylistClient {
   pointerMoved(): void;
   /** Hide the arrows (the selector picker is running). */
   suspendNav(on: boolean): void;
-  /** The viewer set the show's volume (↑ / ↓): remembered for the media, in a playlist. */
-  rememberVolume(volume: number): void;
+  /**
+   * The viewer set the show's volume (↑ / ↓, the page API): remembered for the media, in a
+   * playlist. `afterAd`: not set yet (an ad is playing); set like a remembered level, once
+   * the show has played a moment with no ad.
+   */
+  rememberVolume(volume: number, afterAd?: boolean): void;
 }
 
 export function startPlaylistClient(ctx: ContentScriptContext, agent: MediaAgent, ads: AdWatcher): PlaylistClient {
@@ -932,10 +936,10 @@ export function startPlaylistClient(ctx: ContentScriptContext, agent: MediaAgent
       navSuspended = on;
       nav?.suspend(on);
     },
-    rememberVolume(volume) {
+    rememberVolume(volume, afterAd = false) {
       if (!entry) return;
-      // Theirs now: the remembered level mustn't come back over it.
-      volumeDone = true;
+      // Theirs now: the remembered level mustn't come back over it (unless it's this one, after the ad).
+      volumeDone = !afterAd;
       entry = { ...entry, volume };
       browser.runtime.sendMessage({ type: PL_INFO, gen: entry.gen, info: { volume } }).catch(() => undefined);
     },

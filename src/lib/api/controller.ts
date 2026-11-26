@@ -54,7 +54,7 @@ import {
 import { listPlaylists, savePlaylist } from '../playlist/store';
 import { loadOverrideStore } from '../sites/override-store';
 import { KEYS } from '../storage';
-import { playerViewState, setMaximized, setMuted, setPlaying, setTvMode, skipBy, togglePlaying } from '../view/controller';
+import { playerViewState, setMaximized, setMuted, setPlaying, setTvMode, showVolume, skipBy, togglePlaying } from '../view/controller';
 import {
   API_EVENT,
   parseApiCall,
@@ -62,7 +62,9 @@ import {
   parsePlayOptions,
   parseSkipSeconds,
   parseSwitch,
+  parseVolumeArg,
   parseWindowBounds,
+  steppedVolume,
   type ApiEvent,
   type ApiAssigned,
   type ApiPlaylistInfo,
@@ -70,6 +72,7 @@ import {
   type ApiResult,
   type ApiRunState,
   type ApiState,
+  type ApiVolume,
   type WindowBounds,
 } from './messages';
 import type { ApiMethod } from './protocol';
@@ -322,6 +325,21 @@ async function pruned(): Promise<ApiPrunedInfo[]> {
   return prunedList(await loadPrunedStore()).map((p) => ({ url: p.url, title: p.title, playlist: p.from, prunedAt: p.prunedAt }));
 }
 
+/**
+ * Set (or read, or step) the show's volume, in the frame playing it. Like ↑ / ↓, a level
+ * set while an entry plays is kept: in the run, the media library, and the playlist's text
+ * as `vol=` (client.ts rememberVolume → the runner).
+ */
+async function volume(controller: number, args: unknown[]): Promise<ApiVolume> {
+  const req = parseVolumeArg(args[0]);
+  if (typeof req === 'string') throw new Error(req);
+  const tab = await requirePlayer(controller);
+  let now = await showVolume(tab, req.kind === 'set' ? req.level : null);
+  if (now && req.kind === 'step') now = await showVolume(tab, steppedVolume(now.volume, req.by));
+  if (!now) throw new Error('volume(): the playing entry has no video or audio (yet) to set the volume of');
+  return { volume: Math.round(now.volume * 100), muted: now.muted, afterAd: now.afterAd };
+}
+
 function switchArg(args: unknown[], name: string): boolean {
   const on = parseSwitch(args[0], name);
   if (typeof on === 'string') throw new Error(on);
@@ -343,6 +361,8 @@ async function run(controller: number, method: ApiMethod, args: unknown[]): Prom
       return pruned();
     case 'assign':
       return assign(controller, args);
+    case 'volume':
+      return volume(controller, args);
   }
   // Checked before the player, so a bad call says so whether or not anything plays.
   const skip = method === 'jump' || method === 'rewind' ? parseSkipSeconds(args[0], method) : null;

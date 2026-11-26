@@ -12,6 +12,7 @@
  *                   { op: 'restore' } | { op: 'play-pause' } | { op: 'skip', by }   (seconds, ±)
  *                   { op: 'play' } | { op: 'pause' }   (the page API: nothing if it already is)
  *                   { op: 'volume', by }   (of 1, ±)
+ *                   { op: 'set-volume', to }  → FrameVolume | null   (the page API: to 0–1, or null to read)
  *                   { op: 'candidate' } → FrameCandidate   (fallback when executeScript can't run)
  *
  * The background picks a frame by reading every frame's FrameCandidate (see elect.ts).
@@ -54,6 +55,7 @@ export type ViewApply =
   | { type: typeof VIEW_APPLY; op: 'maximize'; token: string }
   | { type: typeof VIEW_APPLY; op: 'skip'; by: number }
   | { type: typeof VIEW_APPLY; op: 'volume'; by: number }
+  | { type: typeof VIEW_APPLY; op: 'set-volume'; to: number | null }
   | { type: typeof VIEW_APPLY; op: 'restore' | 'play-pause' | 'play' | 'pause' | 'candidate' };
 
 export interface ViewState {
@@ -63,6 +65,14 @@ export interface ViewState {
   tv: boolean;
   /** The user maximized in this tab: a playlist's next entries maximize too (until restored). */
   maximizeKept: boolean;
+}
+
+/** The answer to `set-volume`: the show's level now (0–1). Null: this frame has no show. */
+export interface FrameVolume {
+  volume: number;
+  muted: boolean;
+  /** An ad is playing: the level asked for is set once the show plays again (an ad plays at its own). */
+  afterAd: boolean;
 }
 
 /** What one frame can offer. */
@@ -120,6 +130,10 @@ export function parseViewApply(raw: unknown): ViewApply | null {
       return typeof raw.by === 'number' && Number.isFinite(raw.by) && raw.by !== 0 && Math.abs(raw.by) <= 1
         ? { type: VIEW_APPLY, op: 'volume', by: raw.by }
         : null;
+    case 'set-volume':
+      return raw.to === null || (typeof raw.to === 'number' && raw.to >= 0 && raw.to <= 1)
+        ? { type: VIEW_APPLY, op: 'set-volume', to: raw.to }
+        : null;
     case 'restore':
     case 'play-pause':
     case 'play':
@@ -132,6 +146,11 @@ export function parseViewApply(raw: unknown): ViewApply | null {
 }
 
 const isNonNegative = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+export function parseFrameVolume(raw: unknown): FrameVolume | null {
+  if (!isObj(raw) || typeof raw.volume !== 'number' || !(raw.volume >= 0 && raw.volume <= 1)) return null;
+  return { volume: raw.volume, muted: raw.muted === true, afterAd: raw.afterAd === true };
+}
 
 export function parseFrameCandidate(raw: unknown): FrameCandidate | null {
   if (!isObj(raw)) return null;
