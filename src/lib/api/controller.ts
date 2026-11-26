@@ -13,6 +13,9 @@
  * asks: it reports the sites it lacks (`missingAccess`), which play without end
  * detection (use next()). Pressing Play once on the playlists page grants them.
  *
+ * Assigning: `assign(playlist)` adds the playing entry (its line where it plays, so its
+ * options too) to one of your own playlists, found by name, else by keyword (resolve.ts).
+ *
  * Pruning (playlist/prune.ts): `prune()` / `unprune()` act on the playing entry, like its
  * 🗑 (pruning it moves on), or on any URL given; `pruned()` lists them.
  *
@@ -23,12 +26,12 @@
 import { browser } from 'wxt/browser';
 import { browserAreas } from '../browser-storage';
 import { BUILTIN_PLAYLISTS } from '../playlist/builtin-bundle';
-import { compilePlaylist, parsePlaylist, renderEntry } from '../playlist/format';
+import { appendEntry, compilePlaylist, parseLine, parsePlaylist, renderEntry, serializePlaylist } from '../playlist/format';
 import { getAnyPlaylist, listSourcePlaylists, prunedPlaylist } from '../playlist/lookup';
 import { entryAccess } from '../playlist/play';
-import { findEntry, isPruned, loadPruned, pruneEntry, pruneKey, prunedList, restoreEntry, type PrunedStore } from '../playlist/prune';
+import { PRUNED_PLAYLIST_NAME, entryLine, findEntry, isPruned, loadPruned, pruneEntry, pruneKey, prunedList, restoreEntry, type PrunedStore } from '../playlist/prune';
 import { runnerSummary, startPlaylist, stepPlaylist, summarize, type RunnerState } from '../playlist/runner';
-import { listPlaylists } from '../playlist/store';
+import { listPlaylists, savePlaylist } from '../playlist/store';
 import { loadOverrideStore } from '../sites/override-store';
 import { KEYS } from '../storage';
 import { playerViewState, setMaximized, setMuted, setPlaying, setTvMode, skipBy, togglePlaying } from '../view/controller';
@@ -40,6 +43,7 @@ import {
   parseSwitch,
   parseWindowBounds,
   type ApiEvent,
+  type ApiAssigned,
   type ApiPlaylistInfo,
   type ApiPrunedInfo,
   type ApiResult,
@@ -48,7 +52,7 @@ import {
   type WindowBounds,
 } from './messages';
 import type { ApiMethod } from './protocol';
-import { resolvePlaylist, type PlaylistRef } from './resolve';
+import { normalizeName, resolveOwnPlaylist, resolvePlaylist, type PlaylistRef } from './resolve';
 import { parseApiRuns, pickPlayer, runState, withoutTab, type ApiRuns } from './runs';
 import { isApiSiteUrl, parseApiSites } from './sites';
 
@@ -201,6 +205,52 @@ async function setPruned(controller: number, args: unknown[], on: boolean): Prom
   return tab === null ? null : runStateOf(tab);
 }
 
+/**
+ * The playing entry, added to the end of one of your own playlists (not a built-in or the
+ * Pruned playlist: their text isn't yours), as its line where it plays: title and options
+ * (`t=`, `end=`, `vol=`, `view=`…) too. Already there (the same video from the same start
+ * and end): left as it is. None of yours named anything like it: a new playlist, named as
+ * asked, made only once something is playing to put in it.
+ */
+async function assign(controller: number, args: unknown[]): Promise<ApiAssigned> {
+  const own = await listPlaylists(local());
+  const resolved = resolveOwnPlaylist(
+    args[0],
+    own.map((p) => ({ id: p.id, name: p.name, builtin: false })),
+  );
+  if (!resolved.ok && !resolved.missing) throw new Error(resolved.error);
+  // A playlist of yours named so would hide the Pruned one from play('Pruned').
+  if (!resolved.ok && normalizeName(String(args[0])) === normalizeName(PRUNED_PLAYLIST_NAME)) {
+    throw new Error('the Pruned playlist is made from what you prune: use wtv.prune()');
+  }
+  const target = resolved.ok ? own.find((p) => p.id === resolved.id)! : null;
+  const tab = await requirePlayer(controller);
+  const playing = await runnerSummary(tab);
+  if (!playing) throw new Error('nothing is playing (start a playlist with wtv.play())');
+
+  const source = await getAnyPlaylist(local(), playing.playlistId);
+  const raw = source ? entryLine(source.text, playing.entry, playing.url) : null;
+  const parsed = raw ? parseLine(raw) : null;
+  const line = parsed?.kind === 'entry' ? parsed : null;
+  const title = line ? line.title : playing.title;
+  const entry = compilePlaylist(parsePlaylist(renderEntry(playing.url, title, line?.options ?? []))).entries[0];
+  const text = serializePlaylist(appendEntry(parsePlaylist(target?.text ?? ''), playing.url, title, line?.options ?? []));
+
+  if (!target) {
+    const made = await savePlaylist(local(), { name: String(args[0]), text });
+    console.info(`[wtv] page API: made playlist "${made.name}" with ${playing.url}`);
+    return { playlist: { id: made.id, name: made.name }, url: playing.url, title, added: true, created: true };
+  }
+  const result = { playlist: { id: target.id, name: target.name }, url: playing.url, title, created: false };
+  const there = compilePlaylist(parsePlaylist(target.text)).entries.some(
+    (e) => pruneKey(e.url) === pruneKey(playing.url) && e.startS === (entry?.startS ?? null) && e.endS === (entry?.endS ?? null),
+  );
+  if (there) return { ...result, added: false };
+  await savePlaylist(local(), { id: target.id, name: target.name, text });
+  console.info(`[wtv] page API: added ${playing.url} to "${target.name}"`);
+  return { ...result, added: true };
+}
+
 async function pruned(): Promise<ApiPrunedInfo[]> {
   return prunedList(await loadPrunedStore()).map((p) => ({ url: p.url, title: p.title, playlist: p.from, prunedAt: p.prunedAt }));
 }
@@ -224,6 +274,8 @@ async function run(controller: number, method: ApiMethod, args: unknown[]): Prom
       return setPruned(controller, args, method === 'prune');
     case 'pruned':
       return pruned();
+    case 'assign':
+      return assign(controller, args);
   }
   // Checked before the player, so a bad call says so whether or not anything plays.
   const skip = method === 'jump' || method === 'rewind' ? parseSkipSeconds(args[0], method) : null;

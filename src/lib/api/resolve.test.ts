@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolvePlaylist, type PlaylistRef } from './resolve';
+import { resolveOwnPlaylist, resolvePlaylist, type PlaylistRef } from './resolve';
 
 const lists: PlaylistRef[] = [
   { id: 'a1', name: 'Meditation', builtin: false },
@@ -43,5 +43,34 @@ describe('resolvePlaylist', () => {
     expect(resolvePlaylist('jazz', lists)).toEqual({ ok: false, error: 'no playlist named "jazz"' });
     expect(resolvePlaylist('', lists).ok).toBe(false);
     expect(resolvePlaylist(3, lists).ok).toBe(false);
+  });
+});
+
+describe('resolveOwnPlaylist (wtv.assign)', () => {
+  const own: PlaylistRef[] = [
+    { id: 'a', name: 'Calm evening', builtin: false },
+    { id: 'b', name: 'Deep Meditation', builtin: false },
+    { id: 'c', name: 'Meditation', builtin: false },
+    { id: 'd', name: 'Meditation for mornings', builtin: false },
+    { id: 'e', name: 'Morning stretch', builtin: false },
+  ];
+
+  it('takes the exact name or id first', () => {
+    expect(resolveOwnPlaylist('meditation', own)).toEqual({ ok: true, id: 'c' });
+    expect(resolveOwnPlaylist('e', own)).toEqual({ ok: true, id: 'e' });
+  });
+
+  it('else the first name starting with it, then having it, then having every word', () => {
+    expect(resolveOwnPlaylist('Medit', own)).toEqual({ ok: true, id: 'c' });
+    expect(resolveOwnPlaylist('EVENING', own)).toEqual({ ok: true, id: 'a' });
+    expect(resolveOwnPlaylist('mornings meditation', own)).toEqual({ ok: true, id: 'd' });
+    expect(resolveOwnPlaylist('morning', own)).toEqual({ ok: true, id: 'e' });
+  });
+
+  it('says when nothing matches, or the name is ambiguous', () => {
+    expect(resolveOwnPlaylist('jazz', own)).toEqual({ ok: false, error: 'none of your playlists is named like "jazz"', missing: true });
+    expect(resolveOwnPlaylist('', own)).toEqual({ ok: false, error: 'assign() needs a playlist name or id' });
+    const twins = [...own, { id: 'f', name: 'meditation', builtin: false }];
+    expect(resolveOwnPlaylist('Meditation', twins)).toMatchObject({ ok: false, error: expect.stringMatching(/^2 playlists/) });
   });
 });

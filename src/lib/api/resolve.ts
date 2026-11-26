@@ -6,6 +6,9 @@
  *      keeps its name, and the copy is the one you've changed. Two of your own (or two
  *      built-ins) with that name: an error that lists their ids.
  *   3. A built-in's file name (`cats` for `builtin-cats`).
+ *
+ * `wtv.assign()` adds to one of your own (resolveOwnPlaylist): the same, and failing that,
+ * the first whose name has the query in it as a keyword; none: `missing`, so it makes one.
  */
 import { BUILTIN_PREFIX } from '../playlist/builtin';
 
@@ -16,6 +19,8 @@ export interface PlaylistRef {
 }
 
 export type Resolved = { ok: true; id: string } | { ok: false; error: string };
+/** `missing`: no playlist of yours is named anything like it (resolveOwnPlaylist). */
+export type ResolvedOwn = { ok: true; id: string } | { ok: false; error: string; missing?: true };
 
 export function normalizeName(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -41,4 +46,26 @@ export function resolvePlaylist(query: unknown, playlists: readonly PlaylistRef[
   const stem = playlists.find((p) => p.builtin && p.id === `${BUILTIN_PREFIX}${name}`);
   if (stem) return { ok: true, id: stem.id };
   return { ok: false, error: `no playlist named "${query.trim()}"` };
+}
+
+/**
+ * One of your own playlists (`playlists`: yours only, in name order), for `wtv.assign()`:
+ * by id or name as resolvePlaylist does, else the first whose name starts with the query,
+ * else the first that has it anywhere, else the first with every word of it (case and
+ * spacing ignored throughout). Two of yours with exactly that name is still an error.
+ */
+export function resolveOwnPlaylist(query: unknown, playlists: readonly PlaylistRef[]): ResolvedOwn {
+  if (typeof query !== 'string' || query.trim() === '') return { ok: false, error: 'assign() needs a playlist name or id' };
+  const exact = resolvePlaylist(query, playlists);
+  if (exact.ok || !exact.error.startsWith('no playlist named')) return exact;
+  const q = normalizeName(query);
+  const words = q.split(' ');
+  const names = playlists.map((p) => ({ id: p.id, name: normalizeName(p.name) }));
+  const match =
+    names.find((p) => p.name.startsWith(q)) ??
+    names.find((p) => p.name.includes(q)) ??
+    names.find((p) => words.every((w) => p.name.includes(w)));
+  return match
+    ? { ok: true, id: match.id }
+    : { ok: false, error: `none of your playlists is named like "${query.trim()}"`, missing: true };
 }

@@ -492,8 +492,13 @@ export function withEntryOption(doc: PlaylistDoc, entryIndex: number, key: strin
 }
 
 /** Append an entry at the end (after a blank line if the last line isn't blank). */
-export function appendEntry(doc: PlaylistDoc, url: string, title: string | null): PlaylistDoc {
-  const line = parseLine(renderEntry(url, title));
+export function appendEntry(
+  doc: PlaylistDoc,
+  url: string,
+  title: string | null,
+  options: readonly EntryOption[] = [],
+): PlaylistDoc {
+  const line = parseLine(renderEntry(url, title, options));
   if (line.kind !== 'entry') throw new Error(`not a playlist URL: ${url}`);
   const lines = [...doc.lines];
   const last = lines[lines.length - 1];

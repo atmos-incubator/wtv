@@ -57,6 +57,17 @@ export interface ApiState extends ApiRunState {
   tv: boolean;
 }
 
+/** `wtv.assign()`: the playing entry, added to one of your playlists (or already in it). */
+export interface ApiAssigned {
+  playlist: { id: string; name: string };
+  url: string;
+  title: string | null;
+  /** False: that playlist already has it (the same video, from the same time). */
+  added: boolean;
+  /** No playlist of yours was named like it: a new one, named as asked, holds it. */
+  created: boolean;
+}
+
 /** `wtv.pruned()`: an entry taken out of play, in every playlist. */
 export interface ApiPrunedInfo {
   url: string;
