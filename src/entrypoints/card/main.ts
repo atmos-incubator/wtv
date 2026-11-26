@@ -40,6 +40,7 @@ import {
   PL_MEDIA,
   PL_POST,
   parseEntryInfo,
+  parseToastBroadcast,
   parsePostResult,
   type EntryInfo,
   type MediaEvent,
@@ -447,6 +448,14 @@ async function main(): Promise<void> {
     });
     nav.update(entry.index > 0);
     if (entry.url) watchPruned(entry.url, (pruned) => nav.setPruned(pruned));
+    if (entry.toast) nav.toast(entry.toast);
+    // Toasts for this tab (the runner's tabs.sendMessage reaches content scripts only).
+    const tabId = (await browser.tabs.getCurrent().catch(() => undefined))?.id;
+    browser.runtime.onMessage.addListener((raw: unknown) => {
+      const msg = parseToastBroadcast(raw);
+      if (msg && msg.tabId === tabId) nav.toast(msg.toast);
+      return undefined;
+    });
   }
   void showPoster(entry.ads ?? DEFAULT_AD_ITEMS, entry.gen);
   const result = parsePostResult(await browser.runtime.sendMessage({ type: PL_POST, gen: entry.gen }).catch(() => null));

@@ -61,6 +61,10 @@
  * except by the Pruned playlist itself. An entry it's told to play (▶ on it, Resume) plays
  * anyway. Pruning the playing entry moves on to the next; Previous can still go back to
  * one pruned in this run (`prunedHere`), so a slip can be undone with its 🗑.
+ *
+ * Toasts (showToast): pruning or restoring the playing entry, or the page API assigning
+ * it, is confirmed over the entry. A prune moves on, so its toast goes with the next
+ * entry (`toast`, for that gen), said as that page starts.
  */
 import { browser } from 'wxt/browser';
 import { browserAreas } from '../browser-storage';
@@ -91,6 +95,8 @@ import {
   type RunnerSummary,
   type RunSummary,
   type StepOp,
+  type Toast,
+  PL_TOAST,
 } from './messages';
 import { parsePlays, withPlay } from './explore';
 import { getBuiltinPlaylist } from './builtin-bundle';
@@ -159,6 +165,8 @@ export interface RunnerState {
   card?: { source: CardSource; result: PostResult | null; inPage?: boolean } | null;
   /** Entries (playlist order) pruned during this run: Previous may go back to them. */
   prunedHere?: number[];
+  /** Said as the entry of this gen starts (a prune moved on to it). */
+  toast?: (Toast & { gen: number }) | null;
 }
 
 type RunnerStore = Record<string, RunnerState>;
@@ -233,7 +241,7 @@ async function finish(tabId: number, state: RunnerState, why = 'finished'): Prom
  * Move to the entry at `index` in the play order. `dir`: the way the run is going, past
  * pruned entries (1: on, -1: back); 0: that entry, pruned or not.
  */
-async function goTo(tabId: number, state: RunnerState, index: number, dir: 1 | -1 | 0 = 1): Promise<void> {
+async function goTo(tabId: number, state: RunnerState, index: number, dir: 1 | -1 | 0 = 1, toast: Toast | null = null): Promise<void> {
   const pruned = dir === 0 ? null : await prunedTest(state, dir);
   let from = state;
   let position = index;
@@ -259,6 +267,7 @@ async function goTo(tabId: number, state: RunnerState, index: number, dir: 1 | -
     currentUrl: null,
     nearEnd: false,
     card: null,
+    toast: toast ? { ...toast, gen: state.gen + 1 } : null,
   };
   const entry = entryAt(next)!;
   if (entry.view === 'card') next.card = { source: await postSource(entry.url), result: null };
@@ -434,12 +443,15 @@ async function step(tabId: number, op: StepOp): Promise<void> {
       console.info(`[wtv] pruned ${entry.url}`);
       const next = { ...state, prunedHere: [...new Set([...(state.prunedHere ?? []), index])] };
       await put(tabId, next);
-      if (state.phase === 'detached') return;
-      return goTo(tabId, next, state.index + 1, 1);
+      const toast = prunedToast(await entryName(entry));
+      if (state.phase === 'detached') return showToast(tabId, toast);
+      return goTo(tabId, next, state.index + 1, 1, toast);
     }
     case 'unprune': {
       const entry = entryAt(state);
-      if (entry && (await restoreEntry(browserAreas().local, entry.url))) console.info(`[wtv] restored ${entry.url}`);
+      if (!entry || !(await restoreEntry(browserAreas().local, entry.url))) return;
+      console.info(`[wtv] restored ${entry.url}`);
+      await showToast(tabId, restoredToast(await entryName(entry)));
       return;
     }
     case 'reshuffle': {
@@ -454,6 +466,32 @@ async function step(tabId: number, op: StepOp): Promise<void> {
       await toTop(tabId, { type: PL_APPLY, op: 'release' });
       return;
   }
+}
+
+/** What to call an entry in a toast: its title, else the library's, else its site. */
+async function entryName(entry: RunEntry): Promise<string> {
+  if (entry.title) return entry.title;
+  const key = libraryKey(entry.url);
+  const known = key ? await getRecord(key).catch(() => null) : null;
+  return known?.title ?? displayTitle(entry);
+}
+
+export const prunedToast = (name: string): Toast => ({
+  tone: 'prune',
+  text: `Pruned “${name}”`,
+  detail: 'Skipped in every playlist from now on',
+});
+
+export const restoredToast = (name: string): Toast => ({
+  tone: 'restore',
+  text: `Restored “${name}”`,
+  detail: 'It plays again in every playlist',
+});
+
+/** A confirmation over the entry playing in the tab: its page, or the card page. */
+export async function showToast(tabId: number, toast: Toast): Promise<void> {
+  await toTop(tabId, { type: PL_APPLY, op: 'toast', toast });
+  await browser.runtime.sendMessage({ type: PL_TOAST, tabId, toast }).catch(() => undefined);
 }
 
 /**
@@ -505,6 +543,7 @@ async function hello(tabId: number, frameId: number, url: string): Promise<Entry
     show: entry.show ?? null,
     speed: entry.speed ?? null,
     volume: await entryVolume(state, entry),
+    toast: state.toast && state.toast.gen === state.gen ? { tone: state.toast.tone, text: state.toast.text, detail: state.toast.detail } : null,
   };
 }
 

@@ -19,6 +19,10 @@
  *               (notice: the title is a message, "Unavailable: …"; else it's loading, shown as ad pictures)
  *               | { op: 'release' }   the playlist let go of the tab (stopped, or the user went elsewhere):
  *                                     lift, and take down anything shown for the entry (an embed)
+ *               | { op: 'toast', toast }   a confirmation over the entry ("Pruned …", "Added to …")
+ *
+ *   background → extension pages (runtime.sendMessage, every one; the card page takes its own tab's)
+ *     PL_TOAST  { tabId, toast }   as PL_APPLY's toast, for the card page (tabs.sendMessage reaches content scripts only)
  *
  *   playlists page | popup → background
  *     PL_COMMAND { op: 'start', playlistId, index, tv, shuffle, loop }   plays in a new tab
@@ -47,6 +51,17 @@ export const PL_INFO = 'wtv/playlist/info';
 export const PL_RUNS = 'wtv/playlist/runs';
 export const PL_POST = 'wtv/playlist/post';
 export const PL_PAGE_POST = 'wtv/playlist/page-post';
+export const PL_TOAST = 'wtv/playlist/toast';
+
+export const TOAST_TONES = ['prune', 'restore', 'assign'] as const;
+export type ToastTone = (typeof TOAST_TONES)[number];
+
+/** A confirmation shown over the playing entry for a moment (nav-arrows.ts). */
+export interface Toast {
+  tone: ToastTone;
+  text: string;
+  detail: string | null;
+}
 
 /** `gone`: the site says the media is unavailable (the `unavailable` role). */
 export const MEDIA_EVENTS = ['playing', 'near-end', 'ended', 'blocked', 'gone'] as const;
@@ -77,6 +92,8 @@ export interface EntryInfo {
   speed: number | null;
   /** The entry's volume, 0–1: its `vol=`, else what the viewer last set for the media (library); null: the site's own. */
   volume: number | null;
+  /** Said as the entry starts, about the one before it ("Pruned …": pruning moves on). */
+  toast: Toast | null;
 }
 
 export type { PostResult } from '../posts/adapters';
@@ -138,7 +155,8 @@ export type PageRequest =
 
 export type PlaylistApply =
   | { type: typeof PL_APPLY; op: 'blackout'; title: string | null; notice: boolean; gen: number | null }
-  | { type: typeof PL_APPLY; op: 'lift' | 'blocked' | 'release' };
+  | { type: typeof PL_APPLY; op: 'lift' | 'blocked' | 'release' }
+  | { type: typeof PL_APPLY; op: 'toast'; toast: Toast };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isIndex = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
@@ -208,6 +226,10 @@ function parseMediaInfo(raw: Record<string, unknown>): MediaInfo {
 export function parsePlaylistApply(raw: unknown): PlaylistApply | null {
   if (!isObj(raw) || raw.type !== PL_APPLY) return null;
   if (raw.op === 'lift' || raw.op === 'blocked' || raw.op === 'release') return { type: PL_APPLY, op: raw.op };
+  if (raw.op === 'toast') {
+    const toast = parseToast(raw.toast);
+    return toast ? { type: PL_APPLY, op: 'toast', toast } : null;
+  }
   if (raw.op === 'blackout') {
     return {
       type: PL_APPLY,
@@ -220,9 +242,27 @@ export function parsePlaylistApply(raw: unknown): PlaylistApply | null {
   return null;
 }
 
+const MAX_TOAST_TEXT = 200;
+
+export function parseToast(raw: unknown): Toast | null {
+  if (!isObj(raw) || !(TOAST_TONES as readonly unknown[]).includes(raw.tone) || typeof raw.text !== 'string' || !raw.text) return null;
+  return {
+    tone: raw.tone as ToastTone,
+    text: raw.text.slice(0, MAX_TOAST_TEXT),
+    detail: typeof raw.detail === 'string' && raw.detail ? raw.detail.slice(0, MAX_TOAST_TEXT) : null,
+  };
+}
+
+/** PL_TOAST, for the card page in `tabId`. */
+export function parseToastBroadcast(raw: unknown): { tabId: number; toast: Toast } | null {
+  if (!isObj(raw) || raw.type !== PL_TOAST || !isIndex(raw.tabId)) return null;
+  const toast = parseToast(raw.toast);
+  return toast ? { tabId: raw.tabId, toast } : null;
+}
+
 export function parseEntryInfo(raw: unknown): EntryInfo | null {
   if (!isObj(raw)) return null;
-  const { gen, url, index, total, playlist, title, startS, endS, ads, view, show, speed, volume } = raw;
+  const { gen, url, index, total, playlist, title, startS, endS, ads, view, show, speed, volume, toast } = raw;
   const seconds = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
   const program = (v: unknown) =>
     Array.isArray(v) ? v.map(parseProgramItem).filter((i): i is ProgramItem => i !== null) : null;
@@ -241,6 +281,7 @@ export function parseEntryInfo(raw: unknown): EntryInfo | null {
     show: program(show),
     speed: typeof speed === 'number' && Number.isFinite(speed) && speed > 0 ? speed : null,
     volume: volumeLevel(volume),
+    toast: parseToast(toast),
   };
 }
 

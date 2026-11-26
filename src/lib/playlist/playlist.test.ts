@@ -163,6 +163,7 @@ describe('playlist messages', () => {
       show: null,
       speed: null,
       volume: null,
+      toast: null,
     });
     expect(parseEntryInfo({ gen: 1, index: 0, total: 1, playlist: 'P', volume: 0.456 })?.volume).toBe(0.46);
     expect(parseEntryInfo({ gen: 1, index: 0, total: 1, playlist: 'P', volume: 2 })?.volume).toBeNull();

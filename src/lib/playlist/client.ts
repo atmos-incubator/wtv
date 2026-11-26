@@ -783,6 +783,7 @@ export function startPlaylistClient(ctx: ContentScriptContext, agent: MediaAgent
       syncNav(false);
     } else if (msg.op === 'blocked') trigger('blocked-in-frame');
     else if (msg.op === 'blackout') showBlackout(msg.title, false, msg.gen, msg.notice);
+    else if (msg.op === 'toast') nav?.toast(msg.toast);
     return undefined;
   };
   browser.runtime.onMessage.addListener(onMessage);
@@ -855,6 +856,8 @@ export function startPlaylistClient(ctx: ContentScriptContext, agent: MediaAgent
       .then((raw: unknown) => {
         entry = parseEntryInfo(raw);
         syncNav(true);
+        // About the entry before (pruning it moved on to this one).
+        if (entry?.toast) nav?.toast(entry.toast);
         if (!entry) {
           if (pageView && isTop) void runPageShow(pageView, null, hash?.end ?? null);
           return;

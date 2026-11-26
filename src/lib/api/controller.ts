@@ -25,12 +25,23 @@
  */
 import { browser } from 'wxt/browser';
 import { browserAreas } from '../browser-storage';
+import { getRecord } from '../media-library/db';
+import { libraryKey } from '../media-library/record';
 import { BUILTIN_PLAYLISTS } from '../playlist/builtin-bundle';
 import { appendEntry, compilePlaylist, parseLine, parsePlaylist, renderEntry, serializePlaylist } from '../playlist/format';
 import { getAnyPlaylist, listSourcePlaylists, prunedPlaylist } from '../playlist/lookup';
 import { entryAccess } from '../playlist/play';
-import { PRUNED_PLAYLIST_NAME, entryLine, findEntry, isPruned, loadPruned, pruneEntry, pruneKey, prunedList, restoreEntry, type PrunedStore } from '../playlist/prune';
-import { runnerSummary, startPlaylist, stepPlaylist, summarize, type RunnerState } from '../playlist/runner';
+import { PRUNED_PLAYLIST_NAME, entryLine, findEntry, isPruned, prunedRecord, loadPruned, pruneEntry, pruneKey, prunedList, restoreEntry, type PrunedStore } from '../playlist/prune';
+import {
+  prunedToast,
+  restoredToast,
+  runnerSummary,
+  showToast,
+  startPlaylist,
+  stepPlaylist,
+  summarize,
+  type RunnerState,
+} from '../playlist/runner';
 import { listPlaylists, savePlaylist } from '../playlist/store';
 import { loadOverrideStore } from '../sites/override-store';
 import { KEYS } from '../storage';
@@ -188,9 +199,16 @@ async function setPruned(controller: number, args: unknown[], on: boolean): Prom
   if (tab !== null && playing && (url === undefined || pruneKey(url) === pruneKey(playing.url))) {
     await stepPlaylist(tab, method);
   } else if (typeof url === 'string') {
+    // Its line from the first playlist that has it, so the Pruned playlist plays it the same way.
+    const found = findEntry(await listSourcePlaylists(local()), url);
+    // For the toast: a title from the playlist, the pruned record or the media library.
+    const key = libraryKey(url);
+    const name =
+      found?.title ??
+      prunedRecord(await loadPrunedStore(), url)?.title ??
+      (key ? await getRecord(key).catch(() => null) : null)?.title ??
+      url;
     if (on) {
-      // Its line from the first playlist that has it, so the Pruned playlist plays it the same way.
-      const found = findEntry(await listSourcePlaylists(local()), url);
       await pruneEntry(local(), {
         url,
         title: found?.title ?? null,
@@ -198,9 +216,10 @@ async function setPruned(controller: number, args: unknown[], on: boolean): Prom
         from: found?.from ?? null,
         prunedAt: Date.now(),
       });
-    } else {
-      await restoreEntry(local(), url);
     }
+    const changed = on || (await restoreEntry(local(), url));
+    // Confirmed over the player, if there is one, though it's another entry.
+    if (tab !== null && changed) await showToast(tab, on ? prunedToast(name) : restoredToast(name));
   }
   return tab === null ? null : runStateOf(tab);
 }
@@ -236,19 +255,28 @@ async function assign(controller: number, args: unknown[]): Promise<ApiAssigned>
   const entry = compilePlaylist(parsePlaylist(renderEntry(playing.url, title, line?.options ?? []))).entries[0];
   const text = serializePlaylist(appendEntry(parsePlaylist(target?.text ?? ''), playing.url, title, line?.options ?? []));
 
+  const done = async (result: ApiAssigned): Promise<ApiAssigned> => {
+    const where = `“${result.playlist.name}”`;
+    await showToast(tab, {
+      tone: 'assign',
+      text: result.created ? `Added to a new playlist, ${where}` : result.added ? `Added to ${where}` : `Already in ${where}`,
+      detail: title ?? playing.title ?? playing.url,
+    });
+    return result;
+  };
   if (!target) {
     const made = await savePlaylist(local(), { name: String(args[0]), text });
     console.info(`[wtv] page API: made playlist "${made.name}" with ${playing.url}`);
-    return { playlist: { id: made.id, name: made.name }, url: playing.url, title, added: true, created: true };
+    return done({ playlist: { id: made.id, name: made.name }, url: playing.url, title, added: true, created: true });
   }
   const result = { playlist: { id: target.id, name: target.name }, url: playing.url, title, created: false };
   const there = compilePlaylist(parsePlaylist(target.text)).entries.some(
     (e) => pruneKey(e.url) === pruneKey(playing.url) && e.startS === (entry?.startS ?? null) && e.endS === (entry?.endS ?? null),
   );
-  if (there) return { ...result, added: false };
+  if (there) return done({ ...result, added: false });
   await savePlaylist(local(), { id: target.id, name: target.name, text });
   console.info(`[wtv] page API: added ${playing.url} to "${target.name}"`);
-  return { ...result, added: true };
+  return done({ ...result, added: true });
 }
 
 async function pruned(): Promise<ApiPrunedInfo[]> {
