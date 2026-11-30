@@ -8,6 +8,9 @@
  * saving both; on a built-in it's Copy…. The playlists moved to lately are offered first
  * (lib/playlist/move.ts, move-menu.ts).
  *
+ * Your playlists show a badge in the sidebar for entries added since you last opened them
+ * here, and those entries are marked when you do (lib/playlist/seen.ts).
+ *
  * Pruned entries (lib/playlist/prune.ts) are struck through in the text and the entries,
  * in every playlist, with Restore; any entry can be pruned from here too (🗑). The text
  * itself never changes. The Pruned playlist, last in the sidebar, is all of them, made
@@ -64,6 +67,7 @@ import {
   type PrunedStore,
 } from '../../lib/playlist/prune';
 import { moveEntry, moveTargets, parseRecentTargets, withRecentTarget } from '../../lib/playlist/move';
+import { entryHash, newEntries, onlySeen, parseSeen, withSeen, type SeenStore } from '../../lib/playlist/seen';
 import {
   deletePlaylist,
   getPlaylist,
@@ -145,6 +149,10 @@ let pruned: PrunedStore = {};
 let recentTargets: string[] = [];
 /** Each playlist's number of entries, as the sidebar shows it. */
 const entryCounts = new Map<string, number>();
+/** Your playlists' entries when last shown here: the sidebar badges what's been added since. */
+let seen: SeenStore = {};
+/** The open playlist's entries (entryHash) that weren't there when it was last shown before. */
+let fresh = { id: null as string | null, keys: new Set<string>() };
 
 function prunedView(): PrunedView {
   return { id: PRUNED_PLAYLIST_ID, name: PRUNED_PLAYLIST_NAME, text: prunedPlaylistText(pruned) };
@@ -227,6 +235,14 @@ function playlistItem(p: AnyPlaylist): HTMLLIElement {
     el('span', 'name', p.name),
     el('span', 'count', entriesText(n)),
   );
+  // Added since you last opened it here (not counted while it's open).
+  const added = isReadOnly(p) || p.id === currentId ? 0 : newEntries(seen[p.id], entries.map((e) => e.url)).size;
+  if (added > 0) {
+    const badge = el('span', 'badge', String(added));
+    badge.title = `${added} new since you last opened it`;
+    badge.append(el('span', 'visually-hidden', ' new'));
+    b.append(badge);
+  }
   b.addEventListener('click', () => void select(p.id));
   const li = el('li');
   li.append(b);
@@ -361,6 +377,8 @@ function renderPreview(): void {
         if (isOut && !reviewing) struck.add(e.line);
         else lengths.push(length);
         const meta: string[] = [];
+        const isNew = fresh.id === shown?.id && fresh.keys.has(entryHash(e.url));
+        if (isNew) meta.push('New');
         if (reviewing) {
           const r = prunedRecord(pruned, e.url);
           if (r) meta.push(`pruned ${new Date(r.prunedAt).toLocaleDateString()}${r.from ? ` from ${r.from.name}` : ''}`);
@@ -388,6 +406,7 @@ function renderPreview(): void {
         const li = el('li');
         li.classList.toggle('gone', record?.status === 'gone');
         li.classList.toggle('pruned', isOut && !reviewing);
+        li.classList.toggle('new', isNew);
         // Hover: its line stands out in the text; a click (not on ▶ / ↗) scrolls the text to it.
         li.addEventListener('mouseenter', () => lineLink.highlight(e.line));
         li.addEventListener('mouseleave', () => lineLink.highlight(null));
@@ -451,11 +470,31 @@ function renderPreview(): void {
   $<HTMLButtonElement>('play').disabled = compiled.entries.length === 0;
 }
 
+/** Remember a playlist of yours as shown with this text, so its badge counts from here. */
+function markSeen(id: string, text: string): void {
+  seen = withSeen(
+    seen,
+    id,
+    compilePlaylist(parsePlaylist(text)).entries.map((e) => e.url),
+  );
+  void writeKey(local, KEYS.playlistSeen, seen);
+}
+
+/** The open playlist, shown as stored: what's new in it since last time is marked, then it's seen. */
+function noteShown(p: AnyPlaylist): void {
+  if (isReadOnly(p)) return;
+  if (fresh.id !== p.id) fresh = { id: p.id, keys: new Set() };
+  const urls = compilePlaylist(parsePlaylist(p.text)).entries.map((e) => e.url);
+  for (const key of newEntries(seen[p.id], urls)) fresh.keys.add(key);
+  markSeen(p.id, p.text);
+}
+
 function renderEditor(): void {
   const p = current();
   editor.hidden = !p;
   if (!p) return;
   const readOnly = isReadOnly(p);
+  noteShown(p);
   nameInput.value = p.name;
   textInput.value = p.text;
   nameInput.readOnly = textInput.readOnly = readOnly;
@@ -476,6 +515,11 @@ function renderEditor(): void {
 
 async function refresh(): Promise<void> {
   playlists = await listPlaylists(local);
+  const kept = onlySeen(seen, new Set(playlists.map((p) => p.id)));
+  if (kept !== seen) {
+    seen = kept;
+    void writeKey(local, KEYS.playlistSeen, seen);
+  }
   if (!current()) currentId = playlists[0]?.id ?? BUILTIN_PLAYLISTS[0]?.id ?? null;
   renderList();
 }
@@ -491,6 +535,8 @@ async function select(id: string): Promise<void> {
 async function save(): Promise<StoredPlaylist | null> {
   const p = current();
   if (!p || isReadOnly(p)) return null;
+  // Your own edits aren't news: seen before the write lands.
+  markSeen(p.id, textInput.value);
   const saved = await savePlaylist(local, { id: p.id, name: nameInput.value, text: textInput.value });
   setDirty(false);
   await refresh();
@@ -776,6 +822,13 @@ void library
     overrides = await loadOverrideStore(local).catch(() => ({}));
     pruned = await loadPruned(local).catch(() => ({}));
     recentTargets = parseRecentTargets(await readKey<unknown>(local, KEYS.moveTargets, []).catch(() => []));
+    const stored = parseSeen(await readKey<unknown>(local, KEYS.playlistSeen, undefined).catch(() => undefined));
+    if (stored) seen = stored;
+    else {
+      // The first time: everything there is already counts as seen.
+      for (const p of await listPlaylists(local)) seen = withSeen(seen, p.id, compilePlaylist(parsePlaylist(p.text)).entries.map((e) => e.url));
+      await writeKey(local, KEYS.playlistSeen, seen);
+    }
   })
   .then(refresh)
   .then(renderEditor)
