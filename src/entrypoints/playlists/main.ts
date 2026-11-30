@@ -4,6 +4,10 @@
  * entries column is a live preview of what it parses to, filled in from the media library
  * (durations, thumbnails, titles, gone entries) for entries that have played.
  *
+ * Move… on an entry takes it (its line and its own blocks) to another of your playlists,
+ * saving both; on a built-in it's Copy…. The playlists moved to lately are offered first
+ * (lib/playlist/move.ts, move-menu.ts).
+ *
  * Pruned entries (lib/playlist/prune.ts) are struck through in the text and the entries,
  * in every playlist, with Restore; any entry can be pruned from here too (🗑). The text
  * itself never changes. The Pruned playlist, last in the sidebar, is all of them, made
@@ -59,8 +63,10 @@ import {
   restoreEntry,
   type PrunedStore,
 } from '../../lib/playlist/prune';
+import { moveEntry, moveTargets, parseRecentTargets, withRecentTarget } from '../../lib/playlist/move';
 import {
   deletePlaylist,
+  getPlaylist,
   listPlaylists,
   loadPlaylistStore,
   savePlaylist,
@@ -76,6 +82,7 @@ import { cardSource } from '../../lib/posts/source';
 import { KEYS, readKey, writeKey } from '../../lib/storage';
 import { cover, picture } from '../../lib/ui/cover';
 import { linkLines } from './line-link';
+import { toggleMoveMenu, type MenuPlaylist } from './move-menu';
 import { carryVolumes } from '../../lib/playlist/volume-edit';
 
 const local = browserAreas().local;
@@ -134,6 +141,10 @@ let lines = { shuffle: false, loop: false };
 const library = new LibraryView();
 /** Entries pruned from play, in every playlist. */
 let pruned: PrunedStore = {};
+/** Playlist ids entries were moved to lately, newest first: offered first by Move…. */
+let recentTargets: string[] = [];
+/** Each playlist's number of entries, as the sidebar shows it. */
+const entryCounts = new Map<string, number>();
 
 function prunedView(): PrunedView {
   return { id: PRUNED_PLAYLIST_ID, name: PRUNED_PLAYLIST_NAME, text: prunedPlaylistText(pruned) };
@@ -153,6 +164,8 @@ function setDirty(on: boolean): void {
   dirty = on;
   dirtyNote.hidden = !on;
 }
+
+const entriesText = (n: number): string => `${n} entr${n === 1 ? 'y' : 'ies'}`;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -203,6 +216,7 @@ function playlistItem(p: AnyPlaylist): HTMLLIElement {
   b.setAttribute('aria-current', String(p.id === currentId));
   const { entries } = compilePlaylist(parsePlaylist(p.text));
   const n = entries.length;
+  entryCounts.set(p.id, n);
   // Only entries with a thumbnail: a quad once four have one, else the latest.
   const tiles = coverRecords(
     entries.map((e) => e.url),
@@ -211,7 +225,7 @@ function playlistItem(p: AnyPlaylist): HTMLLIElement {
   b.append(
     cover({ id: p.id, name: p.name, tiles, placeholder: isBuiltin(p) ? p.cover : null, hoverTarget: b }),
     el('span', 'name', p.name),
-    el('span', 'count', `${n} entr${n === 1 ? 'y' : 'ies'}`),
+    el('span', 'count', entriesText(n)),
   );
   b.addEventListener('click', () => void select(p.id));
   const li = el('li');
@@ -246,6 +260,74 @@ async function togglePruned(index: number, on: boolean): Promise<void> {
     await restoreEntry(local, e.url);
     setStatus(`Restored ${label}: it plays again, in every playlist.`);
   }
+}
+
+/** The text replaced with `next`, changing only what differs, so the caret and selection keep their places. */
+function replaceText(next: string): void {
+  const old = textInput.value;
+  let start = 0;
+  while (start < old.length && start < next.length && old[start] === next[start]) start++;
+  let end = 0;
+  while (end < old.length - start && end < next.length - start && old[old.length - 1 - end] === next[next.length - 1 - end]) end++;
+  textInput.setRangeText(next.slice(start, next.length - end), start, old.length - end, 'preserve');
+}
+
+/**
+ * Move entry `index` (shown for `url`) of the open playlist to another of yours (null: a new
+ * one, named now), or copy it from a built-in. Both are saved: the open one with any other
+ * unsaved edits, since the entry has already landed in the other.
+ */
+async function moveTo(index: number, url: string, targetId: string | null): Promise<void> {
+  const p = current();
+  if (!p || isPrunedView(p)) return;
+  const copy = isReadOnly(p);
+  const stored = targetId === null ? null : await getPlaylist(local, targetId);
+  if (targetId !== null && !stored) {
+    setStatus('That playlist isn’t there any more.', true);
+    return;
+  }
+  let name = stored?.name ?? '';
+  if (!stored) {
+    const asked = prompt(`${copy ? 'Copy' : 'Move'} it to a new playlist named:`, '');
+    if (asked === null) return;
+    name = asked;
+  }
+  const moved = moveEntry(textInput.value, stored?.text ?? '', index, url, copy);
+  if (!moved) {
+    renderPreview();
+    setStatus('The text changed since that entry was shown: try again.', true);
+    return;
+  }
+  const target = moved.added || !stored ? await savePlaylist(local, { id: stored?.id, name, text: moved.to }) : stored;
+  recentTargets = withRecentTarget(recentTargets, target.id);
+  await writeKey(local, KEYS.moveTargets, recentTargets);
+  if (!copy) {
+    replaceText(moved.from);
+    renderPreview();
+    await save();
+  }
+  const label = `“${moved.entry.title ?? library.recordFor(moved.entry.url)?.title ?? moved.entry.url}”`;
+  const where = `“${target.name}”`;
+  if (!moved.added) setStatus(copy ? `${label} is already in ${where}.` : `${label} was already in ${where}: removed here.`);
+  else setStatus(`${copy ? 'Copied' : 'Moved'} ${label} to ${where}.`);
+}
+
+function openMoveMenu(anchor: HTMLElement, index: number, url: string): void {
+  const p = current();
+  if (!p) return;
+  const verb = isReadOnly(p) ? 'Copy to' : 'Move to';
+  const { recent, all } = moveTargets(playlists, recentTargets, p.id);
+  const item = (q: StoredPlaylist): MenuPlaylist => {
+    const n = entryCounts.get(q.id);
+    return { id: q.id, name: q.name, detail: n === undefined ? undefined : String(n) };
+  };
+  toggleMoveMenu(anchor, {
+    verb,
+    recent: recent.map(item),
+    all: all.map(item),
+    onPick: (id) =>
+      void moveTo(index, url, id).catch((err: unknown) => setStatus(`Couldn’t ${verb.split(' ')[0]!.toLowerCase()} it: ${String(err)}`, true)),
+  });
 }
 
 function renderPreview(): void {
@@ -334,6 +416,17 @@ function renderPreview(): void {
           open.title = 'Open the page on its own (not as a playlist)';
           open.setAttribute('aria-label', `Open entry ${i + 1} on its own`);
           actions.append(open);
+        }
+        // To another playlist: the entry's lines go there (copied, from a built-in).
+        if (!reviewing) {
+          const copying = isReadOnly(shown);
+          const move = el('button', 'move', copying ? 'Copy…' : 'Move…');
+          move.type = 'button';
+          move.title = copying ? 'Copy it to one of your playlists' : 'Move it to another playlist (both are saved)';
+          move.setAttribute('aria-label', `${copying ? 'Copy' : 'Move'} entry ${i + 1} to another playlist`);
+          move.setAttribute('aria-haspopup', 'menu');
+          move.addEventListener('click', () => openMoveMenu(move, i, e.url));
+          actions.append(move);
         }
         // Pruned or not: the text stays as it is. Last, so ▶ and ↗ keep their places.
         actions.append(prune);
@@ -621,14 +714,7 @@ function carryVolumeChange(change: { oldValue?: unknown; newValue?: unknown }): 
   if (before === null || after === null || before === after) return;
   const carried = carryVolumes(before, after, textInput.value);
   if (carried.entries.length === 0) return;
-  // Replace only what differs, so the caret and selection keep their places.
-  const old = textInput.value;
-  const next = carried.text;
-  let start = 0;
-  while (start < old.length && start < next.length && old[start] === next[start]) start++;
-  let end = 0;
-  while (end < old.length - start && end < next.length - start && old[old.length - 1 - end] === next[next.length - 1 - end]) end++;
-  textInput.setRangeText(next.slice(start, next.length - end), start, old.length - end, 'preserve');
+  replaceText(carried.text);
   renderPreview();
   const which = carried.entries.map((i) => i + 1).join(', ');
   setStatus(`Volume from the player added to entr${carried.entries.length === 1 ? 'y' : 'ies'} ${which}; Save keeps it.`);
@@ -682,6 +768,7 @@ void library
   .then(async () => {
     overrides = await loadOverrideStore(local).catch(() => ({}));
     pruned = await loadPruned(local).catch(() => ({}));
+    recentTargets = parseRecentTargets(await readKey<unknown>(local, KEYS.moveTargets, []).catch(() => []));
   })
   .then(refresh)
   .then(renderEditor)

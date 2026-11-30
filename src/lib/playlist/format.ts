@@ -500,11 +500,37 @@ export function appendEntry(
 ): PlaylistDoc {
   const line = parseLine(renderEntry(url, title, options));
   if (line.kind !== 'entry') throw new Error(`not a playlist URL: ${url}`);
+  return withEntryLinesAdded(doc, [line]);
+}
+
+/**
+ * Add an entry's lines (its own line first, then its `[ads]` / `[show]` blocks, as
+ * entryLines gives them) at the end, after a blank line if the last line isn't blank.
+ */
+export function withEntryLinesAdded(doc: PlaylistDoc, added: readonly Line[]): PlaylistDoc {
+  if (added[0]?.kind !== 'entry') throw new Error('an entry’s lines start with the entry');
   const lines = [...doc.lines];
   const last = lines[lines.length - 1];
   if (last && last.kind !== 'blank') lines.push({ kind: 'blank', raw: '' });
-  lines.push(line);
+  lines.push(...added);
   return { ...doc, lines, trailingNewline: doc.lines.length === 0 ? true : doc.trailingNewline };
+}
+
+/** A line of an entry's own `[ads]` / `[show]` block (when it follows the entry). */
+const isBlockLine = (l: Line): boolean => l.kind === 'ads' || l.kind === 'show' || l.kind === 'quote' || l.kind === 'img';
+
+/**
+ * An entry's lines (entryIndex counts entries, not lines): its own line, then its `[ads]` /
+ * `[show]` blocks, the lines withoutEntries removes with it. Empty if there's no such entry.
+ */
+export function entryLines(doc: PlaylistDoc, entryIndex: number): Line[] {
+  const out: Line[] = [];
+  let seen = -1;
+  for (const line of doc.lines) {
+    if (line.kind === 'entry' && ++seen > entryIndex) break;
+    if (seen === entryIndex && (line.kind === 'entry' || isBlockLine(line))) out.push(line);
+  }
+  return out;
 }
 
 /**
@@ -515,7 +541,6 @@ export function appendEntry(
  */
 export function withoutEntries(doc: PlaylistDoc, entryIndexes: ReadonlySet<number>): PlaylistDoc {
   if (entryIndexes.size === 0) return doc;
-  const blockLine = (l: Line) => l.kind === 'ads' || l.kind === 'show' || l.kind === 'quote' || l.kind === 'img';
   const lines: Line[] = [];
   let seen = -1;
   let removing = false;
@@ -523,7 +548,7 @@ export function withoutEntries(doc: PlaylistDoc, entryIndexes: ReadonlySet<numbe
   let gap = false;
   for (const line of doc.lines) {
     if (line.kind === 'entry') removing = entryIndexes.has(++seen);
-    if (removing && (line.kind === 'entry' || blockLine(line))) {
+    if (removing && (line.kind === 'entry' || isBlockLine(line))) {
       gap = true;
       continue;
     }

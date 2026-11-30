@@ -55,6 +55,7 @@ import {
   summarize,
   type RunnerState,
 } from '../playlist/runner';
+import { hasSameEntry } from '../playlist/move';
 import { listPlaylists, savePlaylist } from '../playlist/store';
 import { loadOverrideStore } from '../sites/override-store';
 import { KEYS } from '../storage';
@@ -259,9 +260,7 @@ function entryOf(url: string, title: string | null, options: readonly EntryOptio
 
 /** A playlist already has it: the same video, from the same start to the same end. */
 function hasEntry(entries: readonly PlaylistEntry[], url: string, entry: PlaylistEntry | undefined): boolean {
-  return entries.some(
-    (e) => pruneKey(e.url) === pruneKey(url) && e.startS === (entry?.startS ?? null) && e.endS === (entry?.endS ?? null),
-  );
+  return hasSameEntry(entries, { url, startS: entry?.startS ?? null, endS: entry?.endS ?? null });
 }
 
 /** add() and assign() read a playlist, then write it: one call at a time (in this worker). */

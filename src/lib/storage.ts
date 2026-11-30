@@ -52,6 +52,8 @@ export const KEYS = {
   apiRuns: 'wtv.apiRuns',
   /** WindowBounds (local): where the API's last player popup was, for the next one. */
   apiWindow: 'wtv.apiWindow',
+  /** string[] (local): playlist ids entries were moved to lately, newest first (src/lib/playlist/move.ts). */
+  moveTargets: 'wtv.moveTargets',
 } as const;
 
 export async function readKey<T>(area: KVArea, key: string, fallback: T): Promise<T> {

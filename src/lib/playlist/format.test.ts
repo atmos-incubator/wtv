@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   appendEntry,
   compilePlaylist,
+  entryLines,
   parseLine,
   parsePlaylist,
   renderEntry,
@@ -9,6 +10,7 @@ import {
   formatVolume,
   parseVolume,
   withEntryOption,
+  withEntryLinesAdded,
   withEntryTitle,
   withoutEntries,
 } from './format';
@@ -359,6 +361,19 @@ describe('edits', () => {
     );
     expect(serializePlaylist(appendEntry(parsePlaylist(''), 'https://a.com/2', null))).toBe('https://a.com/2\n');
     expect(() => appendEntry(parsePlaylist(''), 'chrome://settings', null)).toThrow();
+  });
+
+  it('gives an entry\'s lines with its own blocks, and adds them elsewhere', () => {
+    const doc = parsePlaylist(['[ads]', '  [img cats]', '', 'https://a.com/1 | One', '[ads]', '  5: Own quote', '# about two', '', 'https://a.com/2', '[loop]', ''].join('\n'));
+    expect(entryLines(doc, 0).map((l) => l.raw)).toEqual(['https://a.com/1 | One', '[ads]', '  5: Own quote']);
+    expect(entryLines(doc, 1).map((l) => l.raw)).toEqual(['https://a.com/2']);
+    expect(entryLines(doc, 2)).toEqual([]);
+    const target = parsePlaylist('https://b.com/1\n');
+    expect(serializePlaylist(withEntryLinesAdded(target, entryLines(doc, 0)))).toBe(
+      'https://b.com/1\n\nhttps://a.com/1 | One\n[ads]\n  5: Own quote\n',
+    );
+    expect(serializePlaylist(withEntryLinesAdded(parsePlaylist(''), entryLines(doc, 1)))).toBe('https://a.com/2\n');
+    expect(() => withEntryLinesAdded(target, [])).toThrow();
   });
 
   it('removes entries with their own blocks, keeping comments and [loop]', () => {
