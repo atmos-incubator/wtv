@@ -149,6 +149,11 @@ export function installPageApi(win: Window = window): void {
      * name or id, else the first whose name has it as a keyword, else a new one by that name.
      */
     assign: (playlist: string, options?: object) => call('assign', [playlist, ...optional(options)]),
+    /**
+     * Add URLs (one, or a list) to the end of your playlist with this name (or id), making it
+     * if you have none by that name. URLs it already has are left as they are.
+     */
+    add: (playlist: string, urls: string | string[]) => call('add', [playlist, urls]),
     on(name: ApiEventName, fn: Listener): () => void {
       if (!isApiEvent(name) || typeof fn !== 'function') throw new TypeError('wtv.on(name, fn): name is "state"');
       let set = listeners.get(name);

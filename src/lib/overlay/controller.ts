@@ -22,6 +22,8 @@
  *        a show (isShow)               → transparent shield, site control bar left uncovered
  *   8. Otherwise                       → nothing
  *
+ * Never on localhost or IP-address pages, or frames inside them (local.ts): nothing at all.
+ *
  * The ad slideshow covers the site's `player` role when it has one (some ads, like YouTube's
  * static ones, move or shrink the <video> and draw outside it), else the primary video.
  * After ✕, a small "Show pictures" pill (mode `pill`) sits in the player's top-right
@@ -57,6 +59,7 @@ import type { PlaylistClient } from '../playlist/client';
 import { skipKey, volumeKey } from '../view/keys';
 import type { ViewService } from '../view/service';
 import { createOverlayHost, type OverlayTarget } from './host';
+import { isLocalPage } from './local';
 import { PAUSE_PICTURES_DELAY_MS, isPausedShow, pausePicturesDue } from './pause';
 import { recentlyUnsettled, videoReady } from './settle';
 import { createSettler } from './settler';
@@ -117,6 +120,18 @@ const COVER_MODES: ReadonlySet<Mode> = new Set<Mode>(['ad', 'pause-pictures', 's
 /** The "Show pictures" pill: size and inset from the player's top-right corner. */
 const PILL = { width: 140, height: 32, inset: 12 };
 
+/** Localhost and IP-address pages (local.ts): no overlay iframe, ever. The picker still pauses playlist nav. */
+function inertOverlay(playlist: PlaylistClient): OverlayController {
+  return {
+    preview: () => false,
+    status: () => ({ adPicturesHidden: false }),
+    showAdPictures() {},
+    suspend(on) {
+      playlist.suspendNav(on);
+    },
+  };
+}
+
 export function startOverlay(
   ctx: ContentScriptContext,
   agent: MediaAgent,
@@ -124,6 +139,7 @@ export function startOverlay(
   view: ViewService,
   playlist: PlaylistClient,
 ): OverlayController {
+  if (isLocalPage(location)) return inertOverlay(playlist);
   const { signal } = ctx;
   const overlay = createOverlayHost(signal);
   let mode: Mode = null;

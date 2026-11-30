@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { API_CALL, API_EVENT, DEFAULT_PLAY_OPTIONS, parseApiCall, parseApiEvent, parseAssignOptions, parsePlayOptions, parseSkipSeconds, parseSwitch, parseVolumeArg, parseWindowBounds, steppedVolume } from './messages';
+import { API_CALL, API_EVENT, DEFAULT_PLAY_OPTIONS, MAX_ADD_URLS, parseAddArgs, parseApiCall, parseApiEvent, parseAssignOptions, parsePlayOptions, parseSkipSeconds, parseSwitch, parseVolumeArg, parseWindowBounds, steppedVolume } from './messages';
 
 describe('page API messages', () => {
   it('reads calls and events', () => {
@@ -62,6 +62,25 @@ describe('window bounds and switches', () => {
     expect(parseAssignOptions({ url: 'https://a.com/v | t=5' })).toBe('url must be an http(s) address');
     expect(parseAssignOptions({ url: 'https://a.com/v', index: 2 })).toBe('unknown option: index');
     expect(parseAssignOptions('https://a.com/v')).toBe('options must be an object');
+  });
+
+  it('reads add()’s playlist and URLs', () => {
+    expect(parseAddArgs(' Jazz ', 'https://a.com/v')).toEqual({ playlist: 'Jazz', urls: ['https://a.com/v'] });
+    expect(parseAddArgs('Jazz', [' https://a.com/1', 'http://b.com/2?x=1'])).toEqual({
+      playlist: 'Jazz',
+      urls: ['https://a.com/1', 'http://b.com/2?x=1'],
+    });
+    expect(parseAddArgs('', 'https://a.com/v')).toBe('add(playlist, urls): playlist is a name or id');
+    expect(parseAddArgs(7, 'https://a.com/v')).toBe('add(playlist, urls): playlist is a name or id');
+    expect(parseAddArgs('x'.repeat(81), 'https://a.com/v')).toMatch(/at most 80 characters/);
+    expect(parseAddArgs('Jazz', [])).toBe('add(playlist, urls): urls is a URL or a list of them');
+    expect(parseAddArgs('Jazz', undefined)).toBe('add(playlist, urls): urls is a URL or a list of them');
+    expect(parseAddArgs('Jazz', 'a.com/v')).toBe('add(playlist, urls): url ("a.com/v") isn’t an http(s) address');
+    expect(parseAddArgs('Jazz', ['https://a.com/1', 'https://a.com/2 | t=5'])).toBe(
+      'add(playlist, urls): urls[1] ("https://a.com/2 | t=5") isn’t an http(s) address',
+    );
+    expect(parseAddArgs('Jazz', ['https://a.com/1', null])).toBe('add(playlist, urls): urls[1] (null) isn’t an http(s) address');
+    expect(parseAddArgs('Jazz', Array(MAX_ADD_URLS + 1).fill('https://a.com/v'))).toMatch(/at most 500 URLs/);
   });
 
   it('reads jump(seconds) / rewind(seconds)', () => {

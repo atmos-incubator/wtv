@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveOwnPlaylist, resolvePlaylist, type PlaylistRef } from './resolve';
+import { resolveOwnExact, resolveOwnPlaylist, resolvePlaylist, type PlaylistRef } from './resolve';
 
 const lists: PlaylistRef[] = [
   { id: 'a1', name: 'Meditation', builtin: false },
@@ -72,5 +72,29 @@ describe('resolveOwnPlaylist (wtv.assign)', () => {
     expect(resolveOwnPlaylist('', own)).toEqual({ ok: false, error: 'assign() needs a playlist name or id' });
     const twins = [...own, { id: 'f', name: 'meditation', builtin: false }];
     expect(resolveOwnPlaylist('Meditation', twins)).toMatchObject({ ok: false, error: expect.stringMatching(/^2 playlists/) });
+  });
+});
+
+describe('resolveOwnExact (wtv.add)', () => {
+  const own: PlaylistRef[] = [
+    { id: 'a', name: 'Jazz fusion', builtin: false },
+    { id: 'b', name: 'Morning  Stretch', builtin: false },
+  ];
+
+  it('takes an id, or the name ignoring case and spacing', () => {
+    expect(resolveOwnExact('a', own)).toEqual({ ok: true, id: 'a' });
+    expect(resolveOwnExact(' morning stretch ', own)).toEqual({ ok: true, id: 'b' });
+  });
+
+  it('never matches by keyword: a name it lacks is missing', () => {
+    expect(resolveOwnExact('Jazz', own)).toEqual({ ok: false, error: 'none of your playlists is named "Jazz"', missing: true });
+  });
+
+  it('refuses a name two of yours share', () => {
+    const twins = [...own, { id: 'c', name: 'jazz FUSION', builtin: false }];
+    expect(resolveOwnExact('Jazz fusion', twins)).toEqual({
+      ok: false,
+      error: '2 playlists are named "Jazz fusion"; add by its id: a, c',
+    });
   });
 });

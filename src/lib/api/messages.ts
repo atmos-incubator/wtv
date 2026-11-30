@@ -69,15 +69,58 @@ export function parseAssignOptions(raw: unknown): ApiAssignOptions | string {
   const unknown = Object.keys(raw).filter((k) => k !== 'url');
   if (unknown.length > 0) return `unknown option${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`;
   if (raw.url === undefined || raw.url === null) return { url: null };
-  const url = typeof raw.url === 'string' ? raw.url.trim() : '';
-  // One playlist line: no spaces or `|` (they'd split it), and a web address.
-  if (!/^https?:\/\/[^\s|]+$/i.test(url) || url.length > 2000) return 'url must be an http(s) address';
+  const url = parseEntryUrl(raw.url);
+  return url === null ? 'url must be an http(s) address' : { url };
+}
+
+/** A URL that fits on one playlist line: trimmed, http(s), no spaces or `|` (they'd split it). Else null. */
+export function parseEntryUrl(raw: unknown): string | null {
+  const url = typeof raw === 'string' ? raw.trim() : '';
+  if (!/^https?:\/\/[^\s|]+$/i.test(url) || url.length > 2000) return null;
   try {
     new URL(url);
   } catch {
-    return 'url must be an http(s) address';
+    return null;
   }
-  return { url };
+  return url;
+}
+
+/** The most URLs one `wtv.add()` takes. */
+export const MAX_ADD_URLS = 500;
+/** A playlist name's longest (store.ts cleans names to it). */
+export const MAX_PLAYLIST_NAME = 80;
+
+/**
+ * `wtv.add(playlist, urls)`: the playlist's name (or id), and one URL or a list of them.
+ * All or nothing: any bad URL fails the call, naming it. A string is what's wrong.
+ */
+export function parseAddArgs(playlist: unknown, urls: unknown): { playlist: string; urls: string[] } | string {
+  if (typeof playlist !== 'string' || playlist.trim() === '') return 'add(playlist, urls): playlist is a name or id';
+  if (playlist.trim().length > MAX_PLAYLIST_NAME) return `add(playlist, urls): a playlist name is at most ${MAX_PLAYLIST_NAME} characters`;
+  const list = typeof urls === 'string' ? [urls] : urls;
+  if (!Array.isArray(list) || list.length === 0) return 'add(playlist, urls): urls is a URL or a list of them';
+  if (list.length > MAX_ADD_URLS) return `add(playlist, urls): at most ${MAX_ADD_URLS} URLs a call`;
+  const out: string[] = [];
+  for (const [i, raw] of list.entries()) {
+    const url = parseEntryUrl(raw);
+    if (url === null) {
+      const shown = typeof raw === 'string' ? `"${raw.length > 80 ? `${raw.slice(0, 80)}…` : raw}"` : String(raw);
+      return `add(playlist, urls): ${Array.isArray(urls) ? `urls[${i}]` : 'url'} (${shown}) isn’t an http(s) address`;
+    }
+    out.push(url);
+  }
+  return { playlist: playlist.trim(), urls: out };
+}
+
+/** `wtv.add()`: the URLs, each added to the playlist or already in it. */
+export interface ApiAdded {
+  playlist: { id: string; name: string };
+  /** No playlist of yours had the name: a new one holds them. */
+  created: boolean;
+  /** How many were added (the rest were already there). */
+  added: number;
+  /** In the order given; a URL given twice is listed twice (the second, `added: false`). */
+  entries: { url: string; title: string | null; added: boolean }[];
 }
 
 /** `wtv.assign()`: the playing entry (or the one at `url`), added to one of your playlists (or already in it). */

@@ -9,6 +9,8 @@
  *
  * `wtv.assign()` adds to one of your own (resolveOwnPlaylist): the same, and failing that,
  * the first whose name has the query in it as a keyword; none: `missing`, so it makes one.
+ * `wtv.add()` takes your own by id or exact name only (resolveOwnExact): no keywords, so
+ * "Jazz" makes a "Jazz" rather than filling "Jazz fusion".
  */
 import { BUILTIN_PREFIX } from '../playlist/builtin';
 
@@ -68,4 +70,20 @@ export function resolveOwnPlaylist(query: unknown, playlists: readonly PlaylistR
   return match
     ? { ok: true, id: match.id }
     : { ok: false, error: `none of your playlists is named like "${query.trim()}"`, missing: true };
+}
+
+/**
+ * One of your own playlists (`playlists`: yours only) by id, or by name ignoring case and
+ * extra spaces, for `wtv.add()`. None: `missing`, so it makes one. Two with the name: an error.
+ */
+export function resolveOwnExact(query: string, playlists: readonly PlaylistRef[]): ResolvedOwn {
+  const byId = playlists.find((p) => p.id === query);
+  if (byId) return { ok: true, id: byId.id };
+  const name = normalizeName(query);
+  const named = playlists.filter((p) => normalizeName(p.name) === name);
+  if (named.length === 1) return { ok: true, id: named[0]!.id };
+  if (named.length > 1) {
+    return { ok: false, error: `${named.length} playlists are named "${query.trim()}"; add by its id: ${named.map((p) => p.id).join(', ')}` };
+  }
+  return { ok: false, error: `none of your playlists is named "${query.trim()}"`, missing: true };
 }

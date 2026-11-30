@@ -42,6 +42,7 @@ export const API_METHODS = [
   'unprune',
   'pruned',
   'assign',
+  'add',
 ] as const;
 export type ApiMethod = (typeof API_METHODS)[number];
 
