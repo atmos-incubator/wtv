@@ -67,6 +67,7 @@ import {
   type PrunedStore,
 } from '../../lib/playlist/prune';
 import { moveEntry, moveTargets, parseRecentTargets, withRecentTarget } from '../../lib/playlist/move';
+import { formatUrlList, urlList, urlListFileName } from '../../lib/playlist/url-list';
 import { entryHash, newEntries, onlySeen, parseSeen, withSeen, type SeenStore } from '../../lib/playlist/seen';
 import {
   deletePlaylist,
@@ -695,6 +696,27 @@ $('copy').addEventListener('click', () => {
     .writeText(textInput.value)
     .then(() => setStatus('Copied the playlist text to the clipboard.'))
     .catch(() => setStatus('Couldn’t copy. Select the text and copy it instead.', true));
+});
+
+// Just the links, for apps that sort URLs into lists: copied, and saved as a file.
+$('export-json').addEventListener('click', () => {
+  const p = current();
+  if (!p) return;
+  const { entries } = compilePlaylist(parsePlaylist(textInput.value));
+  // The Pruned playlist is all pruned entries; elsewhere they're left out.
+  const skip = isPrunedView(p) ? () => false : (url: string) => isPruned(pruned, url);
+  const items = urlList(entries, (url) => library.recordFor(url)?.title ?? null, skip);
+  const json = formatUrlList(items);
+  const name = nameInput.value.trim() || p.name;
+  const file = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  Object.assign(document.createElement('a'), { href: file, download: urlListFileName(name) }).click();
+  setTimeout(() => URL.revokeObjectURL(file), 10_000);
+  const left = entries.length - items.length;
+  const what = `${items.length} link${items.length === 1 ? '' : 's'}${left > 0 ? ` (${left} pruned or repeated left out)` : ''}`;
+  navigator.clipboard
+    .writeText(json)
+    .then(() => setStatus(`Exported ${what} as JSON: copied to the clipboard and saved as ${urlListFileName(name)}.`))
+    .catch(() => setStatus(`Exported ${what} as JSON, saved as ${urlListFileName(name)} (couldn’t copy it).`, true));
 });
 
 $('delete').addEventListener('click', () => {
