@@ -150,7 +150,7 @@ export function installPageApi(win: Window = window): void {
      */
     assign: (playlist: string, options?: object) => call('assign', [playlist, ...optional(options)]),
     /**
-     * Add URLs (one, or a list) to the end of your playlist with this name (or id), making it
+     * Add URLs (one, or a list) to the top of your playlist with this name (or id), making it
      * if you have none by that name. URLs it already has are left as they are.
      */
     add: (playlist: string, urls: string | string[]) => call('add', [playlist, urls]),

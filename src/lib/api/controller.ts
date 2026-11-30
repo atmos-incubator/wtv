@@ -32,14 +32,17 @@ import { getRecord } from '../media-library/db';
 import { libraryKey } from '../media-library/record';
 import { BUILTIN_PLAYLISTS } from '../playlist/builtin-bundle';
 import {
-  appendEntry,
+  addEntry,
   compilePlaylist,
   type PlaylistEntry,
   parseLine,
   parsePlaylist,
+  newEntryLine,
   renderEntry,
   serializePlaylist,
+  withEntriesAdded,
   type EntryOption,
+  type Line,
 } from '../playlist/format';
 import type { RunnerSummary } from '../playlist/messages';
 import { getAnyPlaylist, listSourcePlaylists, prunedPlaylist } from '../playlist/lookup';
@@ -292,7 +295,7 @@ async function entryToAssign(
 }
 
 /**
- * The playing entry (or the one at `options.url`: entryToAssign), added to the end of one
+ * The playing entry (or the one at `options.url`: entryToAssign), added to the top of one
  * of your own playlists (not a built-in or the Pruned playlist: their text isn't yours),
  * as its line where it plays: title and options (`t=`, `end=`, `vol=`, `view=`…) too.
  * Already there (the same video from the same start and end): left as it is. None of yours
@@ -320,7 +323,7 @@ async function assign(controller: number, args: unknown[]): Promise<ApiAssigned>
 
   const { url, title, options: entryOptions } = await entryToAssign(options.url, playing);
   const entry = entryOf(url, title, entryOptions);
-  const text = serializePlaylist(appendEntry(parsePlaylist(target?.text ?? ''), url, title, entryOptions));
+  const text = serializePlaylist(addEntry(parsePlaylist(target?.text ?? ''), url, title, entryOptions));
 
   const done = (result: ApiAssigned): ApiAssigned => {
     const where = `“${result.playlist.name}”`;
@@ -346,7 +349,7 @@ async function assign(controller: number, args: unknown[]): Promise<ApiAssigned>
 }
 
 /**
- * URLs added to the end of your playlist with exactly this name (or id), made if you have
+ * URLs added to the top of your playlist (in the order given) with exactly this name (or id), made if you have
  * none: no keyword matching, unlike assign(). Each as the first playlist that has it writes
  * it (title and options), else the URL with a title if Wtv knows one, like assign()'s `url`.
  * One it already has (the same video, same start and end), or given twice, isn't added again.
@@ -368,17 +371,25 @@ async function add(controller: number, args: unknown[]): Promise<ApiAdded> {
   const target = resolved.ok ? own.find((p) => p.id === resolved.id)! : null;
 
   const [sources, prunedStore] = await Promise.all([listSourcePlaylists(local()), loadPrunedStore()]);
-  let doc = parsePlaylist(target?.text ?? '');
+  const before = parsePlaylist(target?.text ?? '');
+  /** The playlist's entries, then each one being added: one given twice goes in once. */
+  const known = compilePlaylist(before).entries;
+  const adding: Line[][] = [];
   const entries: ApiAdded['entries'] = [];
   for (const at of parsed.urls) {
     const line = lineOf(findEntry(sources, at)?.line ?? null);
     const url = line?.url ?? at;
     const title = line ? line.title : await knownTitle(at, prunedStore);
     const options = line?.options ?? [];
-    const there = hasEntry(compilePlaylist(doc).entries, url, entryOf(url, title, options));
-    if (!there) doc = appendEntry(doc, url, title, options);
+    const entry = entryOf(url, title, options);
+    const there = hasEntry(known, url, entry);
+    if (!there) {
+      adding.push([newEntryLine(url, title, options)]);
+      if (entry) known.push(entry);
+    }
     entries.push({ url, title, added: !there });
   }
+  const doc = withEntriesAdded(before, adding);
   const added = entries.filter((e) => e.added).length;
 
   let playlist: ApiAdded['playlist'];

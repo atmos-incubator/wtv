@@ -491,28 +491,48 @@ export function withEntryOption(doc: PlaylistDoc, entryIndex: number, key: strin
   return { ...doc, lines };
 }
 
-/** Append an entry at the end (after a blank line if the last line isn't blank). */
-export function appendEntry(
+/** An entry's line, for adding it (withEntriesAdded). Throws if it isn't an http(s) URL. */
+export function newEntryLine(url: string, title: string | null, options: readonly EntryOption[] = []): Line {
+  const line = parseLine(renderEntry(url, title, options));
+  if (line.kind !== 'entry') throw new Error(`not a playlist URL: ${url}`);
+  return line;
+}
+
+/** Add an entry where new ones go: at the top (withEntriesAdded). */
+export function addEntry(
   doc: PlaylistDoc,
   url: string,
   title: string | null,
   options: readonly EntryOption[] = [],
 ): PlaylistDoc {
-  const line = parseLine(renderEntry(url, title, options));
-  if (line.kind !== 'entry') throw new Error(`not a playlist URL: ${url}`);
-  return withEntryLinesAdded(doc, [line]);
+  return withEntriesAdded(doc, [[newEntryLine(url, title, options)]]);
+}
+
+/** Add one entry's lines (as entryLines gives them) where new ones go: at the top. */
+export function withEntryLinesAdded(doc: PlaylistDoc, added: readonly Line[]): PlaylistDoc {
+  return withEntriesAdded(doc, [added]);
 }
 
 /**
- * Add an entry's lines (its own line first, then its `[ads]` / `[show]` blocks, as
- * entryLines gives them) at the end, after a blank line if the last line isn't blank.
+ * Add entries, each as its lines (its own line first, then its `[ads]` / `[show]` blocks, as
+ * entryLines gives them), at the top in the order given: just before the first entry, so
+ * whatever comes before it (a heading comment, `[shuffle]`, the playlist's `[ads]`) still
+ * comes first and still applies to every entry. A blank line follows each. A playlist with
+ * no entries yet gets them at the end, after a blank line if the last line isn't one.
  */
-export function withEntryLinesAdded(doc: PlaylistDoc, added: readonly Line[]): PlaylistDoc {
-  if (added[0]?.kind !== 'entry') throw new Error('an entry’s lines start with the entry');
+export function withEntriesAdded(doc: PlaylistDoc, added: readonly (readonly Line[])[]): PlaylistDoc {
+  if (added.some((lines) => lines[0]?.kind !== 'entry')) throw new Error('an entry’s lines start with the entry');
+  if (added.length === 0) return doc;
+  const blank: Line = { kind: 'blank', raw: '' };
+  const first = doc.lines.findIndex((l) => l.kind === 'entry');
   const lines = [...doc.lines];
-  const last = lines[lines.length - 1];
-  if (last && last.kind !== 'blank') lines.push({ kind: 'blank', raw: '' });
-  lines.push(...added);
+  if (first === -1) {
+    const last = lines[lines.length - 1];
+    if (last && last.kind !== 'blank') lines.push(blank);
+    added.forEach((entry, i) => lines.push(...(i > 0 ? [blank] : []), ...entry));
+  } else {
+    lines.splice(first, 0, ...added.flatMap((entry) => [...entry, blank]));
+  }
   return { ...doc, lines, trailingNewline: doc.lines.length === 0 ? true : doc.trailingNewline };
 }
 

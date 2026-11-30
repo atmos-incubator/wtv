@@ -4,7 +4,7 @@
  * with an in-memory area.
  */
 import { KEYS, type KVArea } from '../storage';
-import { appendEntry, parsePlaylist, serializePlaylist } from './format';
+import { addEntry, parsePlaylist, serializePlaylist } from './format';
 
 export interface StoredPlaylist {
   id: string;
@@ -95,7 +95,7 @@ export async function deletePlaylist(area: KVArea, id: string): Promise<void> {
   await savePlaylistStore(area, store);
 }
 
-/** Append a URL to a playlist (null id: a new playlist). Returns the playlist. */
+/** Add a URL to the top of a playlist (null id: a new playlist). Returns the playlist. */
 export async function addToPlaylist(
   area: KVArea,
   id: string | null,
@@ -105,6 +105,6 @@ export async function addToPlaylist(
 ): Promise<StoredPlaylist> {
   const existing = id ? await getPlaylist(area, id) : null;
   if (id && !existing) throw new Error(`no playlist ${id}`);
-  const text = serializePlaylist(appendEntry(parsePlaylist(existing?.text ?? ''), url, title));
+  const text = serializePlaylist(addEntry(parsePlaylist(existing?.text ?? ''), url, title));
   return savePlaylist(area, { id: existing?.id, name: existing?.name ?? '', text }, now);
 }

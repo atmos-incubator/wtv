@@ -32,7 +32,7 @@ describe('moveEntry', () => {
     const moved = moveEntry(from, 'https://b.com/1\n', 0, 'https://a.com/1');
     expect(moved?.added).toBe(true);
     expect(moved?.from).toBe(['# mine', '', 'https://a.com/2 | Two | t=30', '[loop]', ''].join('\n'));
-    expect(moved?.to).toBe('https://b.com/1\n\nhttps://a.com/1 | One\n[ads]\n  5: Quote\n');
+    expect(moved?.to).toBe('https://a.com/1 | One\n[ads]\n  5: Quote\n\nhttps://b.com/1\n');
   });
 
   it('copies, leaving the source alone', () => {

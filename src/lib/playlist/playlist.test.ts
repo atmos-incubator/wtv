@@ -59,11 +59,11 @@ describe('playlist store', () => {
     expect(await getPlaylist(area, b.id)).toBeNull();
   });
 
-  it('appends URLs to existing or new playlists, keeping the text', async () => {
+  it('adds URLs to the top of existing or new playlists, keeping the text', async () => {
     const area = createMemoryArea();
     const p = await savePlaylist(area, { name: 'Mine', text: '# keep me\nhttps://a.com/1\n' });
     await addToPlaylist(area, p.id, 'https://a.com/2', 'Two');
-    expect((await getPlaylist(area, p.id))?.text).toBe('# keep me\nhttps://a.com/1\n\nhttps://a.com/2 | Two\n');
+    expect((await getPlaylist(area, p.id))?.text).toBe('# keep me\nhttps://a.com/2 | Two\n\nhttps://a.com/1\n');
 
     const fresh = await addToPlaylist(area, null, 'https://b.com/x', null);
     expect(fresh).toMatchObject({ name: 'Playlist 1', text: 'https://b.com/x\n' });

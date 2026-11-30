@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  appendEntry,
+  addEntry,
   compilePlaylist,
   entryLines,
   parseLine,
@@ -10,6 +10,7 @@ import {
   formatVolume,
   parseVolume,
   withEntryOption,
+  withEntriesAdded,
   withEntryLinesAdded,
   withEntryTitle,
   withoutEntries,
@@ -355,12 +356,31 @@ describe('edits', () => {
     expect(reparsed.entries[0]!.title).toBe('a = b c');
   });
 
-  it('appends entries after a blank line', () => {
-    expect(serializePlaylist(appendEntry(parsePlaylist('https://a.com/1\n'), 'https://a.com/2', 'Two'))).toBe(
-      'https://a.com/1\n\nhttps://a.com/2 | Two\n',
+  it('adds entries at the top, after whatever starts the playlist', () => {
+    const add = (text: string) => serializePlaylist(addEntry(parsePlaylist(text), 'https://a.com/2', 'Two'));
+    expect(add('https://a.com/1\n')).toBe('https://a.com/2 | Two\n\nhttps://a.com/1\n');
+    expect(add('# mine\n[shuffle]\n[ads]\n  [img cats]\n\nhttps://a.com/1\n[loop]\n')).toBe(
+      '# mine\n[shuffle]\n[ads]\n  [img cats]\n\nhttps://a.com/2 | Two\n\nhttps://a.com/1\n[loop]\n',
     );
-    expect(serializePlaylist(appendEntry(parsePlaylist(''), 'https://a.com/2', null))).toBe('https://a.com/2\n');
-    expect(() => appendEntry(parsePlaylist(''), 'chrome://settings', null)).toThrow();
+    // Still every entry's ads: the playlist's [ads] stays before the first entry.
+    const added = compilePlaylist(addEntry(parsePlaylist('[ads]\n  [img cats]\nhttps://a.com/1\n'), 'https://a.com/2', null));
+    expect(added.entries.map((e) => [e.url, e.ads?.length])).toEqual([
+      ['https://a.com/2', 1],
+      ['https://a.com/1', 1],
+    ]);
+    // No entries yet: at the end.
+    expect(serializePlaylist(addEntry(parsePlaylist(''), 'https://a.com/2', null))).toBe('https://a.com/2\n');
+    expect(serializePlaylist(addEntry(parsePlaylist('[shuffle]'), 'https://a.com/2', null))).toBe('[shuffle]\n\nhttps://a.com/2');
+    expect(() => addEntry(parsePlaylist(''), 'chrome://settings', null)).toThrow();
+  });
+
+  it('adds several entries at the top in the order given', () => {
+    const lines = (url: string) => entryLines(parsePlaylist(url), 0);
+    const doc = withEntriesAdded(parsePlaylist('https://a.com/1\n'), [lines('https://b.com/1'), lines('https://b.com/2')]);
+    expect(serializePlaylist(doc)).toBe('https://b.com/1\n\nhttps://b.com/2\n\nhttps://a.com/1\n');
+    const empty = withEntriesAdded(parsePlaylist(''), [lines('https://b.com/1'), lines('https://b.com/2')]);
+    expect(serializePlaylist(empty)).toBe('https://b.com/1\n\nhttps://b.com/2\n');
+    expect(withEntriesAdded(parsePlaylist('x'), []).lines).toHaveLength(1);
   });
 
   it('gives an entry\'s lines with its own blocks, and adds them elsewhere', () => {
@@ -370,7 +390,7 @@ describe('edits', () => {
     expect(entryLines(doc, 2)).toEqual([]);
     const target = parsePlaylist('https://b.com/1\n');
     expect(serializePlaylist(withEntryLinesAdded(target, entryLines(doc, 0)))).toBe(
-      'https://b.com/1\n\nhttps://a.com/1 | One\n[ads]\n  5: Own quote\n',
+      'https://a.com/1 | One\n[ads]\n  5: Own quote\n\nhttps://b.com/1\n',
     );
     expect(serializePlaylist(withEntryLinesAdded(parsePlaylist(''), entryLines(doc, 1)))).toBe('https://a.com/2\n');
     expect(() => withEntryLinesAdded(target, [])).toThrow();
