@@ -637,6 +637,13 @@ $('save').addEventListener('click', () => {
 
 $('play').addEventListener('click', () => void playFrom(null));
 
+// The format notes, over the page; Escape, ✕ or a click outside them closes them.
+const formatDialog = $<HTMLDialogElement>('format-dialog');
+$('format-help').addEventListener('click', () => formatDialog.showModal());
+formatDialog.addEventListener('click', (e) => {
+  if (e.target === formatDialog) formatDialog.close();
+});
+
 $('copy').addEventListener('click', () => {
   navigator.clipboard
     .writeText(textInput.value)

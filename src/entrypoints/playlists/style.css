@@ -37,21 +37,30 @@ body {
   font: 14px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 
+/* The page fits the window: the sidebar and the entries scroll on their own, and the
+   text fills the height, so it stays in view whichever entry you're on. */
 .layout {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
 }
 
 .sidebar {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 24px 16px;
   border-right: 1px solid var(--line);
   background: var(--panel);
 }
 
 main {
-  padding: 24px clamp(16px, 3vw, 40px) 64px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   min-width: 0;
+  padding: 24px clamp(16px, 3vw, 40px) 20px;
 }
 
 h1 {
@@ -219,16 +228,50 @@ code,
 }
 
 .columns {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   gap: 24px;
-  align-items: start;
+}
+
+.columns > section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.section-head h2 {
+  margin: 0;
+}
+
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 13px;
+}
+
+button.link:hover {
+  text-decoration: underline;
 }
 
 /* The text over a backdrop of the same lines, where a line can be highlighted (line-link.ts).
    The two must lay text out identically: same font, padding, border and wrapping. */
 .text-wrap {
   position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   border-radius: 8px;
   background: var(--bg);
 }
@@ -249,9 +292,10 @@ textarea,
 textarea {
   position: relative;
   display: block;
+  flex: 1;
   width: 100%;
-  min-height: 360px;
-  resize: vertical;
+  min-height: 160px;
+  resize: none;
   background: transparent;
   color: var(--fg);
 }
@@ -290,6 +334,9 @@ textarea {
 }
 
 .problems {
+  flex: none;
+  max-height: 25%;
+  overflow-y: auto;
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
@@ -297,18 +344,52 @@ textarea {
   font-size: 13px;
 }
 
-.help {
-  margin-top: 12px;
+.problems:empty {
+  margin: 0;
 }
 
-.help summary {
-  cursor: pointer;
-  color: var(--muted);
+/* The format notes, over the page (Format help, by the Text heading). */
+.format-dialog {
+  width: min(820px, calc(100vw - 32px));
+  max-height: min(88vh, 900px);
+  padding: 0 24px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--fg);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 0.3);
+}
+
+.format-dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+
+.dialog-head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 0 8px;
+  background: var(--bg);
+}
+
+.dialog-head h2 {
+  margin: 0;
+}
+
+.dialog-head form {
+  margin: 0;
 }
 
 .entries {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-content: start;
   margin: 0;
-  padding: 0;
+  padding: 0 4px 0 0;
   list-style: none;
   display: grid;
   gap: 6px;
@@ -578,8 +659,22 @@ textarea:focus-visible {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* Too narrow for side by side: one page that scrolls, as before. */
+  .layout {
+    height: auto;
+  }
+
   .sidebar {
+    overflow: visible;
     border-right: 0;
     border-bottom: 1px solid var(--line);
+  }
+
+  .entries {
+    overflow: visible;
+  }
+
+  textarea {
+    min-height: 360px;
   }
 }

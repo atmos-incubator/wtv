@@ -59,12 +59,31 @@
 
         <div class="columns">
           <section aria-labelledby="text-heading">
-            <h2 id="text-heading">Text</h2>
+            <div class="section-head">
+              <h2 id="text-heading">Text</h2>
+              <button id="format-help" type="button" class="link" aria-haspopup="dialog">Format help</button>
+            </div>
             <textarea id="text" spellcheck="false" rows="20" aria-describedby="problems"></textarea>
             <ul id="problems" class="problems" aria-live="polite"></ul>
-            <details class="help">
-              <summary>Format</summary>
-              <pre class="code">[ads]                      ← before the first URL: every entry
+          </section>
+
+          <section aria-labelledby="entries-heading">
+            <h2 id="entries-heading">Entries</h2>
+            <div class="entries-head">
+              <p id="length" class="note" aria-live="polite"></p>
+              <button id="remove-gone" type="button" hidden>Remove gone entries</button>
+            </div>
+            <ol id="entries" class="entries"></ol>
+          </section>
+        </div>
+      </main>
+
+      <dialog id="format-dialog" class="format-dialog" aria-labelledby="format-heading">
+        <div class="dialog-head">
+          <h2 id="format-heading">Playlist format</h2>
+          <form method="dialog"><button type="submit" aria-label="Close">✕</button></form>
+        </div>
+        <pre class="code">[ads]                      ← before the first URL: every entry
   20: Take a moment to breathe   (quote, 20 seconds)
   [img cats]                     (pictures matching "cats")
 
@@ -92,47 +111,35 @@ https://www.youtube.com/watch?v=abc | t=1:00 | end=2:30
 https://www.youtube.com/watch?v=def | t=30 | dur=45s
 https://www.youtube.com/watch?v=ghi | vol=60          ← plays at 60% volume
 [loop]                     ← after the last URL: start again</pre>
-              <p class="note">
-                Each line is a URL (with an optional <code>| title</code> and <code>| t=1:37</code> start time), an
-                <code>[ads]</code> block, a quote (<code>N: text</code>), a picture item (<code>[img keyword N]</code>), or a
-                comment. Indentation is up to you. Start times: <code>97</code>, <code>1:37</code>, <code>1h2m3s</code>.
-              </p>
-              <p class="note">
-                <code>view=pictures</code> on an entry (or <code>[view pictures]</code> before the first URL) plays it
-                unseen behind pictures, for music, radio and podcasts. The pictures come from a <code>[show]</code> block
-                (the entry's, else the playlist's), else its <code>[ads]</code>, else the site's pictures.
-                <code>view=video</code> turns it off for one entry.
-              </p>
-              <p class="note">
-                Pages and posts: <code>view=read</code> shows a page's article as large text, scrolled at a reading pace
-                (<code>speed=200</code> words per minute); if there's no article it scrolls the page instead.
-                <code>view=scroll</code> scrolls the page itself to the bottom (<code>speed=40</code> pixels a second).
-                <code>view=card</code> shows a post (X only, so far) on a title card. They end at the bottom (or the
-                card's time), or after <code>dur=</code>. <code>[speed 200 wpm]</code> / <code>[speed 40 px/s]</code> before
-                the first URL set the playlist's pace.
-              </p>
-              <p class="note">
-                <code>end=2:30</code> stops an entry at that time; <code>dur=45s</code> plays it that long from its start.
-                Ads don't count towards either. <code>[shuffle]</code> and <code>[loop]</code> tick the Shuffle and Loop
-                boxes by default; a shuffled loop reshuffles every lap.
-              </p>
-              <p class="note">
-                <code>vol=60</code> plays an entry at 60% volume. Changing the volume with ↑ / ↓ while an entry plays
-                writes it here for you, into unsaved edits too.
-              </p>
-            </details>
-          </section>
-
-          <section aria-labelledby="entries-heading">
-            <h2 id="entries-heading">Entries</h2>
-            <div class="entries-head">
-              <p id="length" class="note" aria-live="polite"></p>
-              <button id="remove-gone" type="button" hidden>Remove gone entries</button>
-            </div>
-            <ol id="entries" class="entries"></ol>
-          </section>
-        </div>
-      </main>
+        <p class="note">
+          Each line is a URL (with an optional <code>| title</code> and <code>| t=1:37</code> start time), an
+          <code>[ads]</code> block, a quote (<code>N: text</code>), a picture item (<code>[img keyword N]</code>), or a
+          comment. Indentation is up to you. Start times: <code>97</code>, <code>1:37</code>, <code>1h2m3s</code>.
+        </p>
+        <p class="note">
+          <code>view=pictures</code> on an entry (or <code>[view pictures]</code> before the first URL) plays it
+          unseen behind pictures, for music, radio and podcasts. The pictures come from a <code>[show]</code> block
+          (the entry's, else the playlist's), else its <code>[ads]</code>, else the site's pictures.
+          <code>view=video</code> turns it off for one entry.
+        </p>
+        <p class="note">
+          Pages and posts: <code>view=read</code> shows a page's article as large text, scrolled at a reading pace
+          (<code>speed=200</code> words per minute); if there's no article it scrolls the page instead.
+          <code>view=scroll</code> scrolls the page itself to the bottom (<code>speed=40</code> pixels a second).
+          <code>view=card</code> shows a post (X only, so far) on a title card. They end at the bottom (or the
+          card's time), or after <code>dur=</code>. <code>[speed 200 wpm]</code> / <code>[speed 40 px/s]</code> before
+          the first URL set the playlist's pace.
+        </p>
+        <p class="note">
+          <code>end=2:30</code> stops an entry at that time; <code>dur=45s</code> plays it that long from its start.
+          Ads don't count towards either. <code>[shuffle]</code> and <code>[loop]</code> tick the Shuffle and Loop
+          boxes by default; a shuffled loop reshuffles every lap.
+        </p>
+        <p class="note">
+          <code>vol=60</code> plays an entry at 60% volume. Changing the volume with ↑ / ↓ while an entry plays
+          writes it here for you, into unsaved edits too.
+        </p>
+      </dialog>
     </div>
     <script type="module" src="./main.ts"></script>
   </body>
