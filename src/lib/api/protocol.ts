@@ -37,6 +37,7 @@ export const API_METHODS = [
   'mute',
   'focus',
   'state',
+  'title',
   'playlists',
   'prune',
   'unprune',

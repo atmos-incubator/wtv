@@ -137,6 +137,8 @@ export function installPageApi(win: Window = window): void {
     mute: (on?: boolean) => call('mute', optional(on)),
     focus: () => call('focus', []),
     state: () => call('state', []),
+    /** The playing entry's title: the playlist's, else the player page's own; null when nothing plays. */
+    title: () => call('title', []),
     playlists: () => call('playlists', []),
     /** Take the playing entry (or the one at `url`) out of play in every playlist; the playing one moves on to the next. */
     prune: (url?: string) => call('prune', optional(url)),

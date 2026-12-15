@@ -72,6 +72,7 @@
   wtv.maximize(); wtv.restore(); wtv.tv(true); wtv.mute(true);
   wtv.focus(); wtv.stop(); wtv.close();
   await wtv.state();      // null when nothing plays
+  await wtv.title();      // the playlist's title for the entry, else the page's; null when nothing plays
   await wtv.playlists();  // [{ id, name, builtin, entries }]
   wtv.prune(); wtv.unprune();  // the playing entry, in every playlist (or pass a URL)
   await wtv.pruned();     // [{ url, title, playlist, prunedAt }]

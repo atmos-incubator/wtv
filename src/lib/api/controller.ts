@@ -200,6 +200,17 @@ async function state(controller: number): Promise<ApiState | null> {
   return { ...run, ...(await playerViewState(run.tabId)) };
 }
 
+/** The playing entry's title from its playlist line, else the player tab's document title; null when nothing plays. */
+async function title(controller: number): Promise<string | null> {
+  const tab = await playerFor(controller);
+  const run = tab === null ? null : await runStateOf(tab);
+  if (!run) return null;
+  if (run.title) return run.title;
+  // Tab titles need host access to the player's page; without it there's none to give.
+  const t = await browser.tabs.get(run.tabId).catch(() => null);
+  return t?.title?.trim() || null;
+}
+
 async function playlists(): Promise<ApiPlaylistInfo[]> {
   return (await allPlaylists()).map((p) => ({
     id: p.id,
@@ -454,6 +465,8 @@ async function run(controller: number, method: ApiMethod, args: unknown[]): Prom
       return play(controller, args);
     case 'state':
       return state(controller);
+    case 'title':
+      return title(controller);
     case 'playlists':
       return playlists();
     case 'prune':
