@@ -9,6 +9,7 @@
  *
  * The background only takes calls from top frames of pages on an API site (sites.ts).
  */
+import { apiHostOf } from './sites';
 import { MAX_ARGS, isApiEvent, isApiMethod, type ApiEventName, type ApiMethod } from './protocol';
 
 export const API_CALL = 'wtv/api/call';
@@ -30,7 +31,8 @@ export type ApiResult = { ok: true; value: unknown } | { ok: false; error: strin
 
 /** What `wtv.state()` and the `state` event report about the playlist the page controls. */
 export interface ApiRunState {
-  playlist: { id: string; name: string };
+  /** null: a URL of its own (`wtv.open()`), in no playlist. */
+  playlist: { id: string; name: string } | null;
   /** Position in the play order, from 0 (shuffled, that isn't the playlist's order). */
   position: number;
   /** The entry's index in the playlist, from 0. */
@@ -83,6 +85,21 @@ export function parseEntryUrl(raw: unknown): string | null {
     return null;
   }
   return url;
+}
+
+/**
+ * `wtv.open(url)`'s URL, as the browser reads it (so what's checked is what's opened), or
+ * null. Refused: what parseEntryUrl() refuses, a user name or password
+ * (`https://youtube.com@evil.com`), and a host that isn't a plain name or address (a
+ * trailing dot, a `*` that would read as a wildcard in a match pattern). Whether Wtv is
+ * enabled there is the background's check (sites/enabled.ts).
+ */
+export function parseOpenUrl(raw: unknown): string | null {
+  const entry = parseEntryUrl(raw);
+  if (entry === null) return null;
+  const u = new URL(entry);
+  if (u.username || u.password || apiHostOf(u.href) === null) return null;
+  return u.href;
 }
 
 /** The most URLs one `wtv.add()` takes. */
@@ -204,11 +221,16 @@ const PLAY_OPTION_KEYS = ['index', 'shuffle', 'loop', 'tv', 'maximize', 'window'
 export const MIN_WINDOW = 200;
 const MAX_COORD = 100_000;
 
+/** `wtv.open(url, options)`'s options: play()'s, less what only a list has. A string is what's wrong. */
+export function parseOpenOptions(raw: unknown): ApiPlayOptions | string {
+  return parsePlayOptions(raw, PLAY_OPTION_KEYS.filter((k) => k !== 'index' && k !== 'shuffle'));
+}
+
 /** `wtv.play(playlist, options)`'s options. A string is what's wrong with them. */
-export function parsePlayOptions(raw: unknown): ApiPlayOptions | string {
+export function parsePlayOptions(raw: unknown, keys: readonly string[] = PLAY_OPTION_KEYS): ApiPlayOptions | string {
   if (raw === undefined || raw === null) return { ...DEFAULT_PLAY_OPTIONS, bounds: {} };
   if (!isObj(raw)) return 'options must be an object';
-  const unknown = Object.keys(raw).filter((k) => !(PLAY_OPTION_KEYS as readonly string[]).includes(k));
+  const unknown = Object.keys(raw).filter((k) => !keys.includes(k));
   if (unknown.length > 0) return `unknown option${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`;
 
   const out: ApiPlayOptions = { ...DEFAULT_PLAY_OPTIONS, bounds: {} };

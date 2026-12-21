@@ -54,6 +54,11 @@
  * Where it plays (StartTarget): a new tab (the playlists page, the explorer), or for the page
  * API (api/controller.ts) a popup window of its own, or that page's earlier player tab.
  *
+ * One URL (openUrl, the page API's `open()`): a run of one entry in no playlist. The caller
+ * has checked that Wtv is enabled on its site, but a page there can still redirect anywhere,
+ * so until it has played, landing on a page off the enabled sites closes the tab
+ * (offEnabledSites). After that, leaving is the viewer's doing: detached, as usual.
+ *
  * The playlist is snapshotted when it starts; edits apply the next time it's played.
  * Starting one also records when it last played, for the explorer's order (explore.ts).
  *
@@ -71,7 +76,7 @@ import { browserAreas } from '../browser-storage';
 import { isWebUrl } from '../permissions';
 import { KEYS } from '../storage';
 import { setMaximized, setTvMode, watchingFullView } from '../view/controller';
-import { compilePlaylist, isPageView, parsePlaylist, type ViewMode } from './format';
+import { compilePlaylist, isPageView, parsePlaylist, type PlaylistEntry, type ViewMode } from './format';
 import { withEntryVolume } from './volume-edit';
 import { withWtvHash } from './hash';
 import { sameEntryUrl } from './match';
@@ -86,6 +91,7 @@ import {
   PL_POST,
   PL_RUNS,
   PL_STATE,
+  OPENED_PLAYLIST_ID,
   parsePlaylistRequest,
   type EntryInfo,
   type MediaEvent,
@@ -123,6 +129,7 @@ import { embedCardDurationS } from '../posts/embed-layout';
 import { cardSource, type CardSource } from '../posts/source';
 import { originPatternsFor } from './match';
 import { BUNDLED_SITES } from '../sites/bundled';
+import { isEnabledUrl } from '../sites/enabled';
 import { loadOverrideStore } from '../sites/override-store';
 import type { ProgramItem } from '../overlay/program';
 
@@ -161,6 +168,8 @@ export interface RunnerState {
   /** The entry's URL as the tab actually shows it (after redirects). */
   currentUrl: string | null;
   nearEnd: boolean;
+  /** openUrl(): until its entry (this gen) has played, the tab may only be on enabled sites. */
+  guarded?: boolean;
   /** A `view=card` entry (this gen): where its post comes from, and what its page said. */
   card?: { source: CardSource; result: PostResult | null; inPage?: boolean } | null;
   /** Entries (playlist order) pruned during this run: Previous may go back to them. */
@@ -266,6 +275,7 @@ async function goTo(tabId: number, state: RunnerState, index: number, dir: 1 | -
     phase: 'navigating',
     currentUrl: null,
     nearEnd: false,
+    guarded: state.playlistId === OPENED_PLAYLIST_ID,
     card: null,
     toast: toast ? { ...toast, gen: state.gen + 1 } : null,
   };
@@ -359,6 +369,19 @@ async function start(
     if (entries.every((e) => isPruned(pruned, e.url))) throw new Error(`every entry in "${playlist.name}" is pruned`);
   }
 
+  const tabId = await begin({ id: playlistId, name: playlist.name }, entries, from, options, target);
+  await recordPlay(playlistId).catch((err: unknown) => console.warn('[wtv] could not record the play:', err));
+  return tabId;
+}
+
+/** Play entries in a tab of their own (or the target's). */
+async function begin(
+  playlist: { id: string; name: string },
+  entries: readonly PlaylistEntry[],
+  from: number | null,
+  options: StartOptions,
+  target: StartTarget,
+): Promise<number> {
   // Open the tab first and save the state before navigating, so the first page's hello
   // finds it.
   const tabId = await openPlayer(target);
@@ -366,7 +389,7 @@ async function start(
   const previous = (await load())[tabId];
   const { order, index } = startOrder(entries.length, from, options.shuffle);
   const state: RunnerState = {
-    playlistId,
+    playlistId: playlist.id,
     name: playlist.name,
     entries: entries.map(({ url, title, startS, endS, ads, view, show, speed, volume }) => ({
       url,
@@ -390,7 +413,6 @@ async function start(
     nearEnd: false,
   };
   await put(tabId, state);
-  await recordPlay(playlistId).catch((err: unknown) => console.warn('[wtv] could not record the play:', err));
   if (options.tv) await setTvMode(tabId, true);
   // Before the first page: it maximizes once its video is up (VIEW_READY), like every next one.
   if (options.maximize !== undefined) await setMaximized(tabId, options.maximize);
@@ -407,6 +429,15 @@ export function startPlaylist(
   target: StartTarget = {},
 ): Promise<number> {
   return serial(() => start(playlistId, from, options, target));
+}
+
+/**
+ * Play one URL, in no playlist. Only for a URL the caller has checked (isEnabledUrl): this
+ * watches where it leads, not where it starts.
+ */
+export function openUrl(url: string, title: string | null, options: Omit<StartOptions, 'shuffle'>, target: StartTarget = {}): Promise<number> {
+  const { entries } = compilePlaylist(parsePlaylist(renderEntry(url, title)));
+  return serial(() => begin({ id: OPENED_PLAYLIST_ID, name: 'Opened link' }, entries, 0, { ...options, shuffle: false }, target));
 }
 
 /** Next / previous / stop / resume / reshuffle in a tab (queued). */
@@ -500,12 +531,12 @@ export function showToast(tabId: number, toast: Toast): void {
 
 /**
  * The pruned record for the playing entry: its line in the playlist's text (options and
- * all), from that playlist; from the Pruned playlist, the first playlist that has it.
+ * all), from that playlist; from the Pruned playlist or openUrl(), the first playlist that has it.
  */
 async function prunedEntry(state: RunnerState, index: number, entry: RunEntry): Promise<PrunedEntry> {
   const local = browserAreas().local;
   const base = { url: entry.url, title: entry.title, prunedAt: Date.now() };
-  if (state.playlistId !== PRUNED_PLAYLIST_ID) {
+  if (state.playlistId !== PRUNED_PLAYLIST_ID && state.playlistId !== OPENED_PLAYLIST_ID) {
     const playlist = await getAnyPlaylist(local, state.playlistId);
     const line = playlist ? entryLine(playlist.text, index, entry.url) : null;
     return { ...base, line: line ?? renderEntry(entry.url, entry.title), from: { id: state.playlistId, name: state.name } };
@@ -652,6 +683,7 @@ async function media(tabId: number, frameId: number, gen: number, event: MediaEv
   const entry = entryAt(state);
   switch (event) {
     case 'playing':
+      if (state.guarded) await put(tabId, { ...state, guarded: false });
       // The top frame lifts its own blackout; a player in a child frame needs us to.
       if (frameId !== 0) await toTop(tabId, { type: PL_APPLY, op: 'lift' });
       if (entry) void updateMedia({ url: entry.url, status: 'ok', lastPlayedAt: Date.now() });
@@ -700,9 +732,27 @@ async function info(tabId: number, gen: number, report: MediaInfo): Promise<void
   if (report.volume !== undefined) await rememberVolume(tabId, state, report.volume);
 }
 
+/**
+ * The tab shows a page on a site Wtv isn't enabled on. Chrome leaves `url` out for a page
+ * Wtv has no access to; `pendingUrl` is the entry itself, still on its way.
+ */
+async function offEnabledSites(tabId: number): Promise<boolean> {
+  const tab = await browser.tabs.get(tabId).catch(() => null);
+  if (!tab) return false;
+  if (tab.url === undefined) return tab.pendingUrl === undefined;
+  return isWebUrl(tab.url) && !(await isEnabledUrl(tab.url));
+}
+
 async function tabUpdated(tabId: number, url: string | undefined, complete: boolean): Promise<void> {
   const state = (await load())[tabId];
   if (!state) return;
+  if (state.guarded && (await offEnabledSites(tabId))) {
+    console.warn(`[wtv] ${entryAt(state)?.url} led to a site Wtv isn’t enabled on; closing tab ${tabId}`);
+    await put(tabId, null);
+    await browser.tabs.remove(tabId).catch(() => undefined);
+    return;
+  }
+  if (!url && !complete) return;
   // No Wtv on the entry's site (permission declined): no hello, so take the first web
   // page load as the entry.
   if (complete && state.phase === 'navigating') {
@@ -817,7 +867,8 @@ export function startPlaylistRunner(): void {
   });
 
   browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
-    if (changeInfo.url === undefined && changeInfo.status !== 'complete') return;
+    // `loading` without a URL: somewhere Wtv has no access to (an openUrl() run's guard), or a reload.
+    if (changeInfo.url === undefined && changeInfo.status === undefined) return;
     void serial(() => tabUpdated(tabId, changeInfo.url, changeInfo.status === 'complete'));
   });
 

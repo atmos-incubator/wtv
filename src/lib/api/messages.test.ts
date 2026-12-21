@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { API_CALL, API_EVENT, DEFAULT_PLAY_OPTIONS, MAX_ADD_URLS, parseAddArgs, parseApiCall, parseApiEvent, parseAssignOptions, parsePlayOptions, parseSkipSeconds, parseSwitch, parseVolumeArg, parseWindowBounds, steppedVolume } from './messages';
+import { API_CALL, API_EVENT, DEFAULT_PLAY_OPTIONS, MAX_ADD_URLS, parseAddArgs, parseApiCall, parseApiEvent, parseAssignOptions, parseOpenOptions, parseOpenUrl, parsePlayOptions, parseSkipSeconds, parseSwitch, parseVolumeArg, parseWindowBounds, steppedVolume } from './messages';
 
 describe('page API messages', () => {
   it('reads calls and events', () => {
@@ -40,6 +40,61 @@ describe('play options', () => {
     const a = parsePlayOptions({ width: 900 });
     expect(typeof a).toBe('object');
     expect(DEFAULT_PLAY_OPTIONS.bounds).toEqual({});
+  });
+});
+
+describe('open()', () => {
+  it('takes a web address, as the browser reads it', () => {
+    expect(parseOpenUrl(' https://www.youtube.com/watch?v=abc ')).toBe('https://www.youtube.com/watch?v=abc');
+    expect(parseOpenUrl('HTTPS://WWW.YouTube.com/watch?v=abc#t=5')).toBe('https://www.youtube.com/watch?v=abc#t=5');
+    expect(parseOpenUrl('http://localhost:5173/v')).toBe('http://localhost:5173/v');
+  });
+
+  it('refuses anything that isn’t a plain http(s) address', () => {
+    for (const bad of [
+      undefined,
+      null,
+      7,
+      ['https://www.youtube.com/'],
+      { toString: () => 'https://www.youtube.com/' },
+      '',
+      'www.youtube.com/watch?v=abc',
+      '//www.youtube.com/',
+      'javascript:alert(1)//https://www.youtube.com/',
+      'java\nscript:alert(1)',
+      'data:text/html,https://www.youtube.com/',
+      'file:///etc/passwd',
+      'chrome://settings',
+      'blob:https://www.youtube.com/x',
+      'view-source:https://www.youtube.com/',
+      'https://www.youtube.com@evil.com/',
+      'https://user:pass@www.youtube.com/',
+      'https://www.youtube.com./watch?v=abc',
+      'https://*.youtube.com/',
+      'https://*/',
+      'https://www.youtube.com/ https://evil.com/',
+      'https://www.you\ttube.com/',
+    ]) {
+      expect(parseOpenUrl(bad), String(bad)).toBeNull();
+    }
+  });
+
+  it('shows the host that would really open, for the enabled check', () => {
+    const host = (url: string) => new URL(parseOpenUrl(url)!).hostname;
+    expect(host('https://evil.com\\.youtube.com/')).toBe('evil.com');
+    expect(host('https://evil.com/https://www.youtube.com/')).toBe('evil.com');
+    expect(host('https://evil.com?www.youtube.com')).toBe('evil.com');
+    expect(host('https://evil.com#@www.youtube.com/')).toBe('evil.com');
+    expect(host('https://www.youtube.com.evil.com/')).toBe('www.youtube.com.evil.com');
+    // A Cyrillic о.
+    expect(host('https://www.y\u043eutube.com/')).toMatch(/^www\.xn--/);
+  });
+
+  it('takes play()’s options, less what only a list has', () => {
+    expect(parseOpenOptions(undefined)).toEqual(DEFAULT_PLAY_OPTIONS);
+    expect(parseOpenOptions({ loop: true, window: 'tab' })).toMatchObject({ loop: true, window: 'tab' });
+    expect(parseOpenOptions({ index: 1 })).toBe('unknown option: index');
+    expect(parseOpenOptions({ shuffle: true, x: 1 })).toBe('unknown options: shuffle, x');
   });
 });
 

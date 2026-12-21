@@ -21,6 +21,7 @@ export const API_VERSION = 1;
 
 export const API_METHODS = [
   'play',
+  'open',
   'pause',
   'resume',
   'toggle',
@@ -50,7 +51,7 @@ export type ApiMethod = (typeof API_METHODS)[number];
 export const API_EVENTS = ['state'] as const;
 export type ApiEventName = (typeof API_EVENTS)[number];
 
-/** Most args any method takes (play: playlist, options). */
+/** Most args any method takes (play: playlist, options; open: url, options). */
 export const MAX_ARGS = 2;
 
 export type PageMessage =

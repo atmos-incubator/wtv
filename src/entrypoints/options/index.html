@@ -64,6 +64,7 @@
         <ul id="api-sites" class="groups"></ul>
         <pre class="tree">if (window.wtv) {
   await wtv.play('Meditation', { shuffle: true });  // name or id
+  await wtv.open(url);    // one URL, only on a site Wtv is enabled on (else it rejects)
   wtv.pause(); wtv.resume(); wtv.toggle();
   wtv.next(); wtv.previous();
   wtv.jump(); wtv.rewind(10);  // seconds in the video (default 30)
@@ -85,6 +86,7 @@
           <code>play()</code> options: <code>index</code> (from 0), <code>shuffle</code>, <code>loop</code>,
           <code>tv</code>, <code>maximize</code> (default: on in a popup), <code>window</code> (<code>'popup'</code> or <code>'tab'</code>), <code>width</code>,
           <code>height</code>, <code>left</code>, <code>top</code>, <code>focused</code>.
+          <code>open()</code> takes them too, except <code>index</code> and <code>shuffle</code>.
         </p>
       </section>
     </main>

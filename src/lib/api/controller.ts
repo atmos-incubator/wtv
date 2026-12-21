@@ -8,6 +8,10 @@
  * call goes to the page's player (runs.ts). Popup bounds the viewer sets by moving or
  * resizing the window are remembered for the next one (KEYS.apiWindow).
  *
+ * `open(url)` does the same with one URL, in no playlist. Unlike play(), only on a site Wtv
+ * is enabled on: the URL is checked as the browser parses it (parseOpenUrl, isEnabledUrl)
+ * before a window opens, and the runner closes it if the page redirects off those sites.
+ *
  * Site access: Wtv only sees a video end where it has host access, and asking for it
  * needs a click in one of Wtv's own pages, which a page's call isn't. So play() never
  * asks: it reports the sites it lacks (`missingAccess`), which play without end
@@ -50,16 +54,19 @@ import { entryAccess } from '../playlist/play';
 import { PRUNED_PLAYLIST_NAME, entryLine, findEntry, isPruned, prunedRecord, loadPruned, pruneEntry, pruneKey, prunedList, restoreEntry, type PrunedStore } from '../playlist/prune';
 import {
   prunedToast,
+  openUrl,
   restoredToast,
   runnerSummary,
   showToast,
   startPlaylist,
   stepPlaylist,
   summarize,
+  type StartTarget,
   type RunnerState,
 } from '../playlist/runner';
 import { hasSameEntry } from '../playlist/move';
 import { listPlaylists, savePlaylist } from '../playlist/store';
+import { isEnabledUrl } from '../sites/enabled';
 import { loadOverrideStore } from '../sites/override-store';
 import { KEYS } from '../storage';
 import { playerViewState, setMaximized, setMuted, setPlaying, setTvMode, showVolume, skipBy, togglePlaying } from '../view/controller';
@@ -67,6 +74,8 @@ import {
   API_EVENT,
   parseAddArgs,
   parseApiCall,
+  parseOpenOptions,
+  parseOpenUrl,
   parseAssignOptions,
   parsePlayOptions,
   parseSkipSeconds,
@@ -75,6 +84,7 @@ import {
   parseWindowBounds,
   steppedVolume,
   type ApiEvent,
+  type ApiPlayOptions,
   type ApiAdded,
   type ApiAssigned,
   type ApiPlaylistInfo,
@@ -146,6 +156,46 @@ async function runStateOf(tabId: number): Promise<ApiRunState | null> {
   return tab ? runState(summary, tabId, tab.windowId, isPruned(await loadPrunedStore(), summary.url)) : null;
 }
 
+/** Where the page's play() / open() goes: its open player of the same kind, else a new one. */
+async function playerTarget(controller: number, options: ApiPlayOptions): Promise<StartTarget> {
+  const runs = await loadRuns();
+  const popup = options.window === 'popup';
+  const reusable = Object.entries(runs)
+    .filter(([, r]) => r.controller === controller && r.popup === popup)
+    .sort(([, a], [, b]) => b.startedAt - a.startedAt)
+    .map(([tab]) => Number(tab));
+  const reuse = [...(await openTabs(reusable))][0] ?? null;
+  const bounds: WindowBounds = { ...DEFAULT_POPUP, ...parseWindowBounds((await local().get(KEYS.apiWindow))[KEYS.apiWindow]), ...options.bounds };
+  return { tabId: reuse, popup: popup ? { ...bounds, focused: options.focused } : null };
+}
+
+/** The page controls this player from now on. Its state; null if it's over already. */
+async function claimPlayer(controller: number, tabId: number, options: ApiPlayOptions): Promise<ApiRunState | null> {
+  const popup = options.window === 'popup';
+  await saveRuns({ ...(await loadRuns()), [tabId]: { controller, popup, startedAt: Date.now() } });
+  return runStateOf(tabId);
+}
+
+/** Plays one URL, if Wtv is enabled on its site (checked before anything opens). */
+async function open(controller: number, args: unknown[]): Promise<ApiRunState> {
+  const url = parseOpenUrl(args[0]);
+  if (url === null) throw new Error('open(url): url must be a plain http(s) address');
+  const options = parseOpenOptions(args[1]);
+  if (typeof options === 'string') throw new Error(`open(): ${options}`);
+  if (!(await isEnabledUrl(url))) {
+    throw new Error(`open(url): Wtv isn’t enabled on ${new URL(url).hostname} (Wtv popup there → Enable on this site)`);
+  }
+  const tabId = await openUrl(
+    url,
+    await knownTitle(url),
+    { tv: options.tv, loop: options.loop ?? false, maximize: options.maximize ?? options.window === 'popup' },
+    await playerTarget(controller, options),
+  );
+  const state = await claimPlayer(controller, tabId, options);
+  if (!state) throw new Error(`open(url): ${url} stopped as it started`);
+  return state;
+}
+
 async function play(controller: number, args: unknown[]): Promise<ApiRunState & { missingAccess: string[] }> {
   const options = parsePlayOptions(args[1]);
   if (typeof options === 'string') throw new Error(`play(): ${options}`);
@@ -165,16 +215,6 @@ async function play(controller: number, args: unknown[]): Promise<ApiRunState & 
   const granted = await Promise.all(origins.map((o) => browser.permissions.contains({ origins: [o] }).catch(() => false)));
   const missingAccess = origins.filter((_, i) => !granted[i]);
 
-  // The page's open player of the same kind plays it instead of a new window.
-  const runs = await loadRuns();
-  const popup = options.window === 'popup';
-  const reusable = Object.entries(runs)
-    .filter(([, r]) => r.controller === controller && r.popup === popup)
-    .sort(([, a], [, b]) => b.startedAt - a.startedAt)
-    .map(([tab]) => Number(tab));
-  const reuse = [...(await openTabs(reusable))][0] ?? null;
-  const bounds: WindowBounds = { ...DEFAULT_POPUP, ...parseWindowBounds((await local().get(KEYS.apiWindow))[KEYS.apiWindow]), ...options.bounds };
-
   const tabId = await startPlaylist(
     resolved.id,
     options.index,
@@ -183,12 +223,11 @@ async function play(controller: number, args: unknown[]): Promise<ApiRunState & 
       shuffle: options.shuffle ?? compiled.shuffle,
       loop: options.loop ?? compiled.loop,
       // A popup is a TV of its own: the video fills it, unless asked not to.
-      maximize: options.maximize ?? popup,
+      maximize: options.maximize ?? options.window === 'popup',
     },
-    { tabId: reuse, popup: popup ? { ...bounds, focused: options.focused } : null },
+    await playerTarget(controller, options),
   );
-  await saveRuns({ ...(await loadRuns()), [tabId]: { controller, popup, startedAt: Date.now() } });
-  const state = await runStateOf(tabId);
+  const state = await claimPlayer(controller, tabId, options);
   if (!state) throw new Error(`"${playlist.name}" stopped as it started`);
   return { ...state, missingAccess };
 }
@@ -463,6 +502,8 @@ async function run(controller: number, method: ApiMethod, args: unknown[]): Prom
   switch (method) {
     case 'play':
       return play(controller, args);
+    case 'open':
+      return open(controller, args);
     case 'state':
       return state(controller);
     case 'title':

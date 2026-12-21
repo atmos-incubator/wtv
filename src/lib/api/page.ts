@@ -114,6 +114,11 @@ export function installPageApi(win: Window = window): void {
     ready,
     /** A playlist by name or id; options: index, shuffle, loop, tv, maximize (default: on in a popup), window ('popup' | 'tab'), width, height, left, top, focused. */
     play: (playlist: string, options?: object) => call('play', [playlist, ...optional(options)]),
+    /**
+     * One URL, in the player like a playlist of one. Refused unless Wtv is enabled on its site.
+     * Options: play()'s, without index and shuffle.
+     */
+    open: (url: string, options?: object) => call('open', [url, ...optional(options)]),
     pause: () => call('pause', []),
     resume: () => call('resume', []),
     toggle: () => call('toggle', []),

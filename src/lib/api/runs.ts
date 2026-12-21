@@ -6,7 +6,7 @@
  * hasn't one, to the only playlist playing anywhere (started from Wtv's own pages, say).
  * Two or more and none of them its own: nothing, rather than a guess.
  */
-import type { RunnerSummary } from '../playlist/messages';
+import { OPENED_PLAYLIST_ID, type RunnerSummary } from '../playlist/messages';
 import type { ApiRunState } from './messages';
 
 export interface ApiRun {
@@ -68,7 +68,7 @@ export function withoutTab(runs: ApiRuns, tabId: number): ApiRuns {
 
 export function runState(summary: RunnerSummary, tabId: number, windowId: number, pruned: boolean): ApiRunState {
   return {
-    playlist: { id: summary.playlistId, name: summary.name },
+    playlist: summary.playlistId === OPENED_PLAYLIST_ID ? null : { id: summary.playlistId, name: summary.name },
     position: summary.index,
     index: summary.entry,
     total: summary.total,

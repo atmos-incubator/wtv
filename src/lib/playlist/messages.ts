@@ -98,6 +98,9 @@ export interface EntryInfo {
 
 export type { PostResult } from '../posts/adapters';
 
+/** The `playlistId` of a run that's one URL, in no playlist (the page API's `open()`). */
+export const OPENED_PLAYLIST_ID = 'wtv-opened';
+
 export interface RunnerSummary {
   playlistId: string;
   name: string;

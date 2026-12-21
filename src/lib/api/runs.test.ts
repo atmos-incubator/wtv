@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { OPENED_PLAYLIST_ID } from '../playlist/messages';
 import { ownPlayers, parseApiRuns, pickPlayer, runState, withoutTab, type ApiRuns } from './runs';
 
 const runs: ApiRuns = {
@@ -33,6 +34,11 @@ describe('API runs', () => {
   it('forgets runs whose player or page closed', () => {
     expect(Object.keys(withoutTab(runs, 1))).toEqual(['20']);
     expect(Object.keys(withoutTab(runs, 20))).toEqual(['10', '11']);
+  });
+
+  it('reports no playlist for a URL opened on its own', () => {
+    const summary = { playlistId: OPENED_PLAYLIST_ID, name: 'Opened link', index: 0, entry: 0, total: 1, title: null, url: 'https://x/', detached: false, shuffle: false, loop: false, lap: 1 };
+    expect(runState(summary, 10, 5, false)).toMatchObject({ playlist: null, url: 'https://x/', total: 1 });
   });
 
   it('reports the run', () => {

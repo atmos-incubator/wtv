@@ -12,17 +12,14 @@
  * MAIN-world script and its relay, top frame only.
  */
 import { browser } from 'wxt/browser';
-import { allThumbnailOrigins } from './media-library/record';
-import { originPatternForHost, webMatchPatterns } from './permissions';
-import { ALL_POST_API_HOSTS } from './posts/adapters';
-import { BUNDLED_SITES } from './sites/bundled';
+import { webMatchPatterns } from './permissions';
+import { fetchOnlyPatterns } from './sites/enabled';
 import { KEYS } from './storage';
 import { apiSitePatterns, parseApiSites } from './api/sites';
 
 /** The http(s) patterns that get content scripts. */
 export function contentScriptPatterns(origins: readonly string[]): string[] {
-  const fetchOnly = allThumbnailOrigins(BUNDLED_SITES);
-  for (const host of ALL_POST_API_HOSTS) fetchOnly.add(originPatternForHost(host));
+  const fetchOnly = fetchOnlyPatterns();
   return webMatchPatterns(origins).filter((o) => !fetchOnly.has(o));
 }
 

@@ -19,7 +19,7 @@ import { loadOverrideStore } from '../../lib/sites/override-store';
 import { profileForHost } from '../../lib/sites/registry';
 import { KEYS, readKey, writeKey } from '../../lib/storage';
 import { VIEW_COMMAND, VIEW_STATE, type ViewOp, type ViewState } from '../../lib/view/messages';
-import { PL_COMMAND, PL_STATE, type RunnerSummary, type StepOp } from '../../lib/playlist/messages';
+import { OPENED_PLAYLIST_ID, PL_COMMAND, PL_STATE, type RunnerSummary, type StepOp } from '../../lib/playlist/messages';
 import { addToPlaylist, listPlaylists, type StoredPlaylist } from '../../lib/playlist/store';
 import { FAIL_STREAK, brokenRoles, parseHealthStore, type HealthStore } from '../../lib/health/health';
 import { ROLE_LABELS } from '../../lib/picker/roles';
@@ -262,10 +262,11 @@ function sidePanelButton(text: string, view: SidePanelView, windowId: number | u
   return b;
 }
 
+/** `id`: the playlist to show there; an opened link (page API) is in none. */
 function playlistsButton(id?: string): HTMLButtonElement {
   const b = el('button', { text: 'Playlists…' });
   b.type = 'button';
-  b.addEventListener('click', () => openPlaylists(id));
+  b.addEventListener('click', () => openPlaylists(id === OPENED_PLAYLIST_ID ? undefined : id));
   return b;
 }
 
