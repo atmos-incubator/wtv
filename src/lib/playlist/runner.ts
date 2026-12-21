@@ -67,6 +67,10 @@
  * anyway. Pruning the playing entry moves on to the next; Previous can still go back to
  * one pruned in this run (`prunedHere`), so a slip can be undone with its 🗑.
  *
+ * Moved entries (movePlaying, the page API's `move()`): the playing entry goes to another
+ * playlist and out of its own, and plays on. The run skips it from then on, both ways, and
+ * remembers where it went (`moved`), so its volume, a prune or another move finds it there.
+ *
  * Toasts (showToast): pruning or restoring the playing entry, or the page API assigning
  * it, is confirmed over the entry. A prune moves on, so its toast goes with the next
  * entry (`toast`, for that gen), said as that page starts.
@@ -80,6 +84,7 @@ import { compilePlaylist, isPageView, parsePlaylist, type PlaylistEntry, type Vi
 import { withEntryVolume } from './volume-edit';
 import { withWtvHash } from './hash';
 import { sameEntryUrl } from './match';
+import { findPlaying, moveEntry, savedPlace, withMovedOut, type MovedOut, type SavedPlace } from './move';
 import { nextLap, reshuffle, startOrder, validOrder } from './order';
 import {
   PL_APPLY,
@@ -174,6 +179,8 @@ export interface RunnerState {
   card?: { source: CardSource; result: PostResult | null; inPage?: boolean } | null;
   /** Entries (playlist order) pruned during this run: Previous may go back to them. */
   prunedHere?: number[];
+  /** Entries (playlist order) moved to another playlist during this run (movePlaying): skipped. */
+  moved?: MovedOut;
   /** Said as the entry of this gen starts (a prune moved on to it). */
   toast?: (Toast & { gen: number }) | null;
 }
@@ -231,13 +238,16 @@ function withoutHash(url: string): string {
   return url.split('#')[0] ?? url;
 }
 
-/** Which entries (playlist order) to pass over going `dir`; null: none (the Pruned playlist). */
-async function prunedTest(state: RunnerState, dir: 1 | -1): Promise<((entry: number) => boolean) | null> {
-  if (state.playlistId === PRUNED_PLAYLIST_ID) return null;
-  const store = await loadPruned(browserAreas().local).catch(() => ({}));
-  if (Object.keys(store).length === 0) return null;
+/**
+ * Which entries (playlist order) to pass over going `dir`: moved to another playlist, or
+ * pruned (but not in the Pruned playlist); null: none.
+ */
+async function skipTest(state: RunnerState, dir: 1 | -1): Promise<((entry: number) => boolean) | null> {
+  const moved = state.moved ?? {};
+  const store = state.playlistId === PRUNED_PLAYLIST_ID ? {} : await loadPruned(browserAreas().local).catch(() => ({}));
+  if (Object.keys(store).length === 0 && Object.keys(moved).length === 0) return null;
   const here = new Set(dir === -1 ? (state.prunedHere ?? []) : []);
-  return (i) => !here.has(i) && isPruned(store, state.entries[i]?.url ?? '');
+  return (i) => i in moved || (!here.has(i) && isPruned(store, state.entries[i]?.url ?? ''));
 }
 
 async function finish(tabId: number, state: RunnerState, why = 'finished'): Promise<void> {
@@ -248,14 +258,14 @@ async function finish(tabId: number, state: RunnerState, why = 'finished'): Prom
 
 /**
  * Move to the entry at `index` in the play order. `dir`: the way the run is going, past
- * pruned entries (1: on, -1: back); 0: that entry, pruned or not.
+ * pruned and moved entries (1: on, -1: back); 0: that entry, whatever it is.
  */
 async function goTo(tabId: number, state: RunnerState, index: number, dir: 1 | -1 | 0 = 1, toast: Toast | null = null): Promise<void> {
-  const pruned = dir === 0 ? null : await prunedTest(state, dir);
+  const skip = dir === 0 ? null : await skipTest(state, dir);
   let from = state;
   let position = index;
-  if (pruned) {
-    position = skipPruned(playOrder(state), position, dir === -1 ? -1 : 1, pruned);
+  if (skip) {
+    position = skipPruned(playOrder(state), position, dir === -1 ? -1 : 1, skip);
     // Nothing to go back to: this one again.
     if (position < 0) position = state.index;
   }
@@ -264,8 +274,8 @@ async function goTo(tabId: number, state: RunnerState, index: number, dir: 1 | -
     const lap = (state.lap ?? 1) + 1;
     console.info(`[wtv] playlist "${state.name}" looping in tab ${tabId}: lap ${lap}`);
     from = { ...state, order: nextLap(playOrder(state), state.shuffle ?? false), lap };
-    position = pruned ? skipPruned(playOrder(from), 0, 1, pruned) : 0;
-    if (position >= state.entries.length) return finish(tabId, state, 'stopped (every entry is pruned)');
+    position = skip ? skipPruned(playOrder(from), 0, 1, skip) : 0;
+    if (position >= state.entries.length) return finish(tabId, state, 'stopped (every entry is pruned or moved)');
   }
   position = Math.max(0, position);
   const next: RunnerState = {
@@ -445,6 +455,86 @@ export function stepPlaylist(tabId: number, op: StepOp): Promise<void> {
   return serial(() => step(tabId, op));
 }
 
+/** The entry playing in a tab, and where it's saved. */
+export interface PlayingEntry {
+  url: string;
+  title: string | null;
+  startS: number | null;
+  endS: number | null;
+  place: SavedPlace;
+}
+
+export function playingEntry(tabId: number): Promise<PlayingEntry | null> {
+  return serial(async () => {
+    const state = (await load())[tabId];
+    const index = state && playOrder(state)[state.index];
+    const entry = state && entryAt(state);
+    if (!entry || index === undefined) return null;
+    const { url, title, startS, endS = null } = entry;
+    return { url, title, startS, endS, place: savedPlace(state.playlistId, index, state.moved) };
+  });
+}
+
+export interface MovedPlaying {
+  playlist: { id: string; name: string };
+  /** The playlist it was in; null: none (openUrl). */
+  from: { id: string; name: string } | null;
+  url: string;
+  title: string | null;
+  /** False: the target already had it. */
+  added: boolean;
+  /** False: its own playlist can't be changed (a built-in, the Pruned playlist), or it was in none. */
+  removed: boolean;
+}
+
+/**
+ * Move the playing entry, as its lines (title, options, its own `[ads]` / `[show]` blocks),
+ * to one of your playlists (`id`), or a new one named `name`. It plays on. Queued with the
+ * volume writes, which change the same texts. Saved there first, then removed here, so a
+ * failure in between can't lose it.
+ */
+export function movePlaying(tabId: number, target: { id: string } | { name: string }): Promise<MovedPlaying> {
+  return serial(async () => {
+    const local = browserAreas().local;
+    const state = (await load())[tabId];
+    const index = state && playOrder(state)[state.index];
+    const entry = state && entryAt(state);
+    if (!entry || index === undefined) throw new Error('nothing is playing');
+
+    const place = savedPlace(state.playlistId, index, state.moved);
+    const opened = place.playlistId === OPENED_PLAYLIST_ID;
+    const source = opened
+      ? { id: place.playlistId, name: state.name, text: renderEntry(entry.url, entry.title), readOnly: true }
+      : await getAnyPlaylist(local, place.playlistId);
+    const entries = source ? compilePlaylist(parsePlaylist(source.text)).entries : [];
+    const at = findPlaying(entries, place.index, { url: entry.url, startS: entry.startS, endS: entry.endS ?? null });
+    if (!source || at === -1) throw new Error(`the playing entry isn’t in ${source ? `"${source.name}"` : 'its playlist'} any more`);
+
+    const to = 'id' in target ? await getPlaylist(local, target.id) : null;
+    if ('id' in target && !to) throw new Error(`no playlist ${target.id}`);
+    if (to?.id === source.id) throw new Error(`the playing entry is already in "${to.name}"`);
+    const moved = moveEntry(source.text, to?.text ?? '', at, entries[at]!.url, source.readOnly);
+    if (!moved) throw new Error(`could not move ${entry.url}`);
+
+    const saved =
+      to && !moved.added ? to : await savePlaylist(local, { id: to?.id, name: to?.name ?? ('name' in target ? target.name : ''), text: moved.to });
+    if (!source.readOnly) {
+      await savePlaylist(local, { id: source.id, name: source.name, text: moved.from });
+      const now = withMovedOut(state.moved, state.playlistId, index, { playlistId: saved.id, index: moved.toIndex });
+      await put(tabId, { ...state, moved: now });
+    }
+    console.info(`[wtv] ${source.readOnly ? 'copied' : 'moved'} ${entry.url} to "${saved.name}"`);
+    return {
+      playlist: { id: saved.id, name: saved.name },
+      from: opened ? null : { id: source.id, name: source.name },
+      url: moved.entry.url,
+      title: moved.entry.title,
+      added: moved.added,
+      removed: !source.readOnly,
+    };
+  });
+}
+
 /** What's playing in a tab, if anything. */
 export function runnerSummary(tabId: number): Promise<RunnerSummary | null> {
   return serial(() => summary(tabId));
@@ -537,9 +627,10 @@ async function prunedEntry(state: RunnerState, index: number, entry: RunEntry): 
   const local = browserAreas().local;
   const base = { url: entry.url, title: entry.title, prunedAt: Date.now() };
   if (state.playlistId !== PRUNED_PLAYLIST_ID && state.playlistId !== OPENED_PLAYLIST_ID) {
-    const playlist = await getAnyPlaylist(local, state.playlistId);
-    const line = playlist ? entryLine(playlist.text, index, entry.url) : null;
-    return { ...base, line: line ?? renderEntry(entry.url, entry.title), from: { id: state.playlistId, name: state.name } };
+    const place = savedPlace(state.playlistId, index, state.moved);
+    const playlist = await getAnyPlaylist(local, place.playlistId);
+    const line = playlist ? entryLine(playlist.text, place.index, entry.url) : null;
+    return { ...base, line: line ?? renderEntry(entry.url, entry.title), from: { id: place.playlistId, name: playlist?.name ?? state.name } };
   }
   const found = findEntry(await listSourcePlaylists(local), entry.url);
   return { ...base, line: found?.line ?? renderEntry(entry.url, entry.title), from: found?.from ?? null };
@@ -613,11 +704,12 @@ async function rememberVolume(tabId: number, state: RunnerState, volume: number)
   const entries = state.entries.map((e, i) => (i === index ? { ...e, volume } : e));
   await put(tabId, { ...state, entries });
 
-  if (getBuiltinPlaylist(state.playlistId)) return;
+  const place = savedPlace(state.playlistId, index, state.moved);
+  if (getBuiltinPlaylist(place.playlistId)) return;
   const local = browserAreas().local;
-  const playlist = await getPlaylist(local, state.playlistId);
+  const playlist = await getPlaylist(local, place.playlistId);
   if (!playlist) return;
-  const text = withEntryVolume(playlist.text, index, entry.url, volume);
+  const text = withEntryVolume(playlist.text, place.index, entry.url, volume);
   if (text === null) {
     console.info(`[wtv] "${playlist.name}" changed since it started; the volume for ${entry.url} isn't written to it`);
     return;

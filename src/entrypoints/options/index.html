@@ -74,11 +74,13 @@
   wtv.focus(); wtv.stop(); wtv.close();
   await wtv.state();      // null when nothing plays
   await wtv.title();      // the playlist's title for the entry, else the page's; null when nothing plays
+  await wtv.current();    // the playing entry: { url, title, creator, duration, thumbnail, start, end, … }
   await wtv.playlists();  // [{ id, name, builtin, entries }]
   wtv.prune(); wtv.unprune();  // the playing entry, in every playlist (or pass a URL)
   await wtv.pruned();     // [{ url, title, playlist, prunedAt }]
   await wtv.assign('Meditation');  // add the playing entry to a playlist (name, keyword, else a new one)
   await wtv.assign('Meditation', { url });  // that entry instead (nothing need be playing)
+  await wtv.move('Meditation');  // same, and out of the playlist it's in (it plays on)
   await wtv.add('Jazz', [url1, url2]);  // add URLs to the playlist with that name (made if there's none)
   wtv.on('state', (s) => …);  // also window 'wtv:state'
 }</pre>

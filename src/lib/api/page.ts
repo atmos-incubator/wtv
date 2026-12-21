@@ -144,6 +144,8 @@ export function installPageApi(win: Window = window): void {
     state: () => call('state', []),
     /** The playing entry's title: the playlist's, else the player page's own; null when nothing plays. */
     title: () => call('title', []),
+    /** The playing entry: url, title, creator, duration, thumbnail, where it starts and ends, its playlist; null when nothing plays. */
+    current: () => call('current', []),
     playlists: () => call('playlists', []),
     /** Take the playing entry (or the one at `url`) out of play in every playlist; the playing one moves on to the next. */
     prune: (url?: string) => call('prune', optional(url)),
@@ -156,6 +158,11 @@ export function installPageApi(win: Window = window): void {
      * name or id, else the first whose name has it as a keyword, else a new one by that name.
      */
     assign: (playlist: string, options?: object) => call('assign', [playlist, ...optional(options)]),
+    /**
+     * Move the playing entry to another of your playlists (found, or made, as assign() does)
+     * and out of the one it's in. It plays on: next() to leave it.
+     */
+    move: (playlist: string) => call('move', [playlist]),
     /**
      * Add URLs (one, or a list) to the top of your playlist with this name (or id), making it
      * if you have none by that name. URLs it already has are left as they are.

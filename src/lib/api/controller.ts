@@ -19,8 +19,10 @@
  *
  * Assigning: `assign(playlist)` adds the playing entry (its line where it plays, so its
  * options too) to one of your own playlists, found by name, else by keyword (resolve.ts).
+ * Moving: `move(playlist)` finds the playlist the same way, and takes the entry out of the one
+ * it's in too (the runner's movePlaying).
  * Adding: `add(playlist, urls)` adds URLs to your playlist of exactly that name, making it
- * if there's none. Both write one at a time (`serialized`), so calls fired together can't
+ * if there's none. All three write one at a time (`serialized`), so calls fired together can't
  * make two playlists of one name, or drop each other's URLs.
  *
  * Pruning (playlist/prune.ts): `prune()` / `unprune()` act on the playing entry, like its
@@ -48,19 +50,22 @@ import {
   type EntryOption,
   type Line,
 } from '../playlist/format';
-import type { RunnerSummary } from '../playlist/messages';
+import { OPENED_PLAYLIST_ID } from '../playlist/messages';
 import { getAnyPlaylist, listSourcePlaylists, prunedPlaylist } from '../playlist/lookup';
 import { entryAccess } from '../playlist/play';
 import { PRUNED_PLAYLIST_NAME, entryLine, findEntry, isPruned, prunedRecord, loadPruned, pruneEntry, pruneKey, prunedList, restoreEntry, type PrunedStore } from '../playlist/prune';
 import {
-  prunedToast,
+  movePlaying,
   openUrl,
+  playingEntry,
+  prunedToast,
   restoredToast,
   runnerSummary,
   showToast,
   startPlaylist,
   stepPlaylist,
   summarize,
+  type PlayingEntry,
   type StartTarget,
   type RunnerState,
 } from '../playlist/runner';
@@ -87,6 +92,8 @@ import {
   type ApiPlayOptions,
   type ApiAdded,
   type ApiAssigned,
+  type ApiCurrent,
+  type ApiMoved,
   type ApiPlaylistInfo,
   type ApiPrunedInfo,
   type ApiResult,
@@ -250,6 +257,30 @@ async function title(controller: number): Promise<string | null> {
   return t?.title?.trim() || null;
 }
 
+/** The playing entry, with what the media library has learned about it; null when nothing plays. */
+async function current(controller: number): Promise<ApiCurrent | null> {
+  const tab = await playerFor(controller);
+  const entry = tab === null ? null : await playingEntry(tab);
+  if (!entry) return null;
+  const key = libraryKey(entry.url);
+  const [record, name, playlist] = await Promise.all([
+    key ? getRecord(key).catch(() => null) : null,
+    title(controller),
+    entry.place.playlistId === OPENED_PLAYLIST_ID ? null : getAnyPlaylist(local(), entry.place.playlistId),
+  ]);
+  return {
+    url: entry.url,
+    title: entry.title ?? record?.title ?? name,
+    creator: record?.creator ?? null,
+    duration: record?.durationS ?? null,
+    live: record?.live ?? false,
+    thumbnail: record?.thumbnailUrl ?? null,
+    start: entry.startS,
+    end: entry.endS,
+    playlist: playlist ? { id: playlist.id, name: playlist.name } : null,
+  };
+}
+
 async function playlists(): Promise<ApiPlaylistInfo[]> {
   return (await allPlaylists()).map((p) => ({
     id: p.id,
@@ -316,7 +347,7 @@ function hasEntry(entries: readonly PlaylistEntry[], url: string, entry: Playlis
   return hasSameEntry(entries, { url, startS: entry?.startS ?? null, endS: entry?.endS ?? null });
 }
 
-/** add() and assign() read a playlist, then write it: one call at a time (in this worker). */
+/** add(), assign() and move() read a playlist, then write it: one call at a time (in this worker). */
 let writing: Promise<unknown> = Promise.resolve();
 function serialized<T>(fn: () => Promise<T>): Promise<T> {
   const next = writing.then(fn, fn);
@@ -331,11 +362,11 @@ function serialized<T>(fn: () => Promise<T>): Promise<T> {
  */
 async function entryToAssign(
   url: string | null,
-  playing: RunnerSummary | null,
+  playing: PlayingEntry | null,
 ): Promise<{ url: string; title: string | null; options: EntryOption[] }> {
   if (playing && (url === null || pruneKey(url) === pruneKey(playing.url))) {
-    const source = await getAnyPlaylist(local(), playing.playlistId);
-    const line = lineOf(source ? entryLine(source.text, playing.entry, playing.url) : null);
+    const source = await getAnyPlaylist(local(), playing.place.playlistId);
+    const line = lineOf(source ? entryLine(source.text, playing.place.index, playing.url) : null);
     return { url: playing.url, title: line ? line.title : playing.title, options: line?.options ?? [] };
   }
   const at = url!;
@@ -368,7 +399,7 @@ async function assign(controller: number, args: unknown[]): Promise<ApiAssigned>
   const target = resolved.ok ? own.find((p) => p.id === resolved.id)! : null;
   // With a URL, nothing needs to be playing.
   const tab = options.url === null ? await requirePlayer(controller) : await playerFor(controller);
-  const playing = tab === null ? null : await runnerSummary(tab);
+  const playing = tab === null ? null : await playingEntry(tab);
   if (options.url === null && !playing) throw new Error('nothing is playing (start a playlist with wtv.play())');
 
   const { url, title, options: entryOptions } = await entryToAssign(options.url, playing);
@@ -396,6 +427,37 @@ async function assign(controller: number, args: unknown[]): Promise<ApiAssigned>
   await savePlaylist(local(), { id: target.id, name: target.name, text });
   console.info(`[wtv] page API: added ${url} to "${target.name}"`);
   return done({ ...result, added: true });
+}
+
+/**
+ * The playing entry, moved to the top of another of your playlists: found like assign()'s,
+ * or made. Out of the playlist it's in, if that's yours to change (else it's only copied).
+ * It plays on. Confirmed over the player.
+ */
+async function move(controller: number, args: unknown[]): Promise<ApiMoved> {
+  const own = await listPlaylists(local());
+  const resolved = resolveOwnPlaylist(
+    args[0],
+    own.map((p) => ({ id: p.id, name: p.name, builtin: false })),
+    'move',
+  );
+  if (!resolved.ok && !resolved.missing) throw new Error(resolved.error);
+  // A playlist of yours named so would hide the Pruned one from play('Pruned').
+  if (!resolved.ok && normalizeName(String(args[0])) === normalizeName(PRUNED_PLAYLIST_NAME)) {
+    throw new Error('the Pruned playlist is made from what you prune: use wtv.prune()');
+  }
+  const tab = await requirePlayer(controller);
+  const moved = await movePlaying(tab, resolved.ok ? { id: resolved.id } : { name: String(args[0]) });
+  const created = !resolved.ok;
+  const where = `“${moved.playlist.name}”`;
+  showToast(tab, {
+    tone: 'assign',
+    text: moved.added
+      ? `${moved.removed ? 'Moved' : 'Added'} to ${created ? `a new playlist, ${where}` : where}`
+      : `Already in ${where}${moved.removed && moved.from ? `, removed from “${moved.from.name}”` : ''}`,
+    detail: moved.title ?? moved.url,
+  });
+  return { ...moved, created };
 }
 
 /**
@@ -508,6 +570,8 @@ async function run(controller: number, method: ApiMethod, args: unknown[]): Prom
       return state(controller);
     case 'title':
       return title(controller);
+    case 'current':
+      return current(controller);
     case 'playlists':
       return playlists();
     case 'prune':
@@ -517,6 +581,8 @@ async function run(controller: number, method: ApiMethod, args: unknown[]): Prom
       return pruned();
     case 'assign':
       return serialized(() => assign(controller, args));
+    case 'move':
+      return serialized(() => move(controller, args));
     case 'add':
       return serialized(() => add(controller, args));
     case 'volume':

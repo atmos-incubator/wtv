@@ -59,6 +59,37 @@ export interface ApiState extends ApiRunState {
   tv: boolean;
 }
 
+/** `wtv.current()`: the playing entry. What Wtv hasn't learned (yet) is null. */
+export interface ApiCurrent {
+  url: string;
+  title: string | null;
+  creator: string | null;
+  /** The whole video's length, seconds; null: unknown, or live. */
+  duration: number | null;
+  live: boolean;
+  thumbnail: string | null;
+  /** The part that plays (`t=` / `end=`), seconds; null: from the start / to the end. */
+  start: number | null;
+  end: number | null;
+  /** The playlist it's in now (after a move(), the one it went to); null: a URL of its own (open()). */
+  playlist: { id: string; name: string } | null;
+}
+
+/** `wtv.move()`: the playing entry, moved to one of your playlists. */
+export interface ApiMoved {
+  playlist: { id: string; name: string };
+  /** The playlist it was in; null: a URL of its own (open()). */
+  from: { id: string; name: string } | null;
+  url: string;
+  title: string | null;
+  /** False: the playlist already had it. */
+  added: boolean;
+  /** False: only copied, as `from` is null or can't be changed (a built-in, the Pruned playlist). */
+  removed: boolean;
+  /** None of yours was named like it: a new one, named as asked, holds it. */
+  created: boolean;
+}
+
 /** `wtv.assign(playlist, options)`'s options. `url`: that entry instead of the playing one. */
 export interface ApiAssignOptions {
   url: string | null;

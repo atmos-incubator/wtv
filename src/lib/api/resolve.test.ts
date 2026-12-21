@@ -98,3 +98,10 @@ describe('resolveOwnExact (wtv.add)', () => {
     });
   });
 });
+
+describe('resolveOwnPlaylist (wtv.move)', () => {
+  it('names the method that was called', () => {
+    expect(resolveOwnPlaylist('', [], 'move')).toEqual({ ok: false, error: 'move() needs a playlist name or id' });
+    expect(resolveOwnPlaylist('', [])).toEqual({ ok: false, error: 'assign() needs a playlist name or id' });
+  });
+});

@@ -7,7 +7,7 @@
  *      built-ins) with that name: an error that lists their ids.
  *   3. A built-in's file name (`cats` for `builtin-cats`).
  *
- * `wtv.assign()` adds to one of your own (resolveOwnPlaylist): the same, and failing that,
+ * `wtv.assign()` and `wtv.move()` add to one of your own (resolveOwnPlaylist): the same, and failing that,
  * the first whose name has the query in it as a keyword; none: `missing`, so it makes one.
  * `wtv.add()` takes your own by id or exact name only (resolveOwnExact): no keywords, so
  * "Jazz" makes a "Jazz" rather than filling "Jazz fusion".
@@ -51,13 +51,13 @@ export function resolvePlaylist(query: unknown, playlists: readonly PlaylistRef[
 }
 
 /**
- * One of your own playlists (`playlists`: yours only, in name order), for `wtv.assign()`:
+ * One of your own playlists (`playlists`: yours only, in name order), for `wtv.assign()` and `wtv.move()`:
  * by id or name as resolvePlaylist does, else the first whose name starts with the query,
  * else the first that has it anywhere, else the first with every word of it (case and
  * spacing ignored throughout). Two of yours with exactly that name is still an error.
  */
-export function resolveOwnPlaylist(query: unknown, playlists: readonly PlaylistRef[]): ResolvedOwn {
-  if (typeof query !== 'string' || query.trim() === '') return { ok: false, error: 'assign() needs a playlist name or id' };
+export function resolveOwnPlaylist(query: unknown, playlists: readonly PlaylistRef[], method = 'assign'): ResolvedOwn {
+  if (typeof query !== 'string' || query.trim() === '') return { ok: false, error: `${method}() needs a playlist name or id` };
   const exact = resolvePlaylist(query, playlists);
   if (exact.ok || !exact.error.startsWith('no playlist named')) return exact;
   const q = normalizeName(query);

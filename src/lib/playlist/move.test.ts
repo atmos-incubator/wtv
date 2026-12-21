@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compilePlaylist, parsePlaylist } from './format';
-import { MAX_RECENT_TARGETS, hasSameEntry, moveEntry, moveTargets, parseRecentTargets, withRecentTarget } from './move';
+import { MAX_RECENT_TARGETS, findPlaying, hasSameEntry, moveEntry, moveTargets, parseRecentTargets, savedPlace, withMovedOut, withRecentTarget } from './move';
 
 describe('move targets', () => {
   const lists = [
@@ -45,6 +45,11 @@ describe('moveEntry', () => {
     expect(moveEntry(from, 'https://a.com/2\n', 1, 'https://a.com/2')?.added).toBe(true);
   });
 
+  it('says where in the target it is now', () => {
+    expect(moveEntry(from, 'https://b.com/1\n', 1, 'https://a.com/2')?.toIndex).toBe(0);
+    expect(moveEntry(from, 'https://b.com/1\nhttps://a.com/2 | t=30\n', 1, 'https://a.com/2')).toMatchObject({ added: false, toIndex: 1 });
+  });
+
   it('refuses when the text no longer has that entry there', () => {
     expect(moveEntry(from, '', 1, 'https://a.com/1')).toBeNull();
     expect(moveEntry(from, '', 5, 'https://a.com/1')).toBeNull();
@@ -54,5 +59,34 @@ describe('moveEntry', () => {
     const entries = compilePlaylist(parsePlaylist('https://a.com/1 | t=5\n')).entries;
     expect(hasSameEntry(entries, { url: 'https://a.com/1', startS: 5, endS: null })).toBe(true);
     expect(hasSameEntry(entries, { url: 'https://a.com/1', startS: null, endS: null })).toBe(false);
+  });
+});
+
+describe('moving the playing entry', () => {
+  const entries = compilePlaylist(
+    parsePlaylist('https://a.com/1 | t=10\nhttps://a.com/2\nhttps://a.com/1 | t=60\nhttps://a.com/1 | t=90\n'),
+  ).entries;
+  const part = (startS: number) => ({ url: 'https://a.com/1', startS, endS: null });
+
+  it('finds it where it was, or wherever it went, but never another part of the video', () => {
+    expect(findPlaying(entries, 2, part(60))).toBe(2);
+    expect(findPlaying(entries, 3, part(60))).toBe(2);
+    expect(findPlaying(entries, 9, part(90))).toBe(3);
+    expect(findPlaying(entries, 0, part(30))).toBe(-1);
+    expect(findPlaying([], 0, part(10))).toBe(-1);
+  });
+
+  it('knows where each entry of the run is saved, as entries move out', () => {
+    expect(savedPlace('run', 2)).toEqual({ playlistId: 'run', index: 2 });
+    const once = withMovedOut(undefined, 'run', 1, { playlistId: 'x', index: 0 });
+    expect(savedPlace('run', 0, once)).toEqual({ playlistId: 'run', index: 0 });
+    expect(savedPlace('run', 1, once)).toEqual({ playlistId: 'x', index: 0 });
+    expect(savedPlace('run', 2, once)).toEqual({ playlistId: 'run', index: 1 });
+    expect(withMovedOut(once, 'run', 1, { playlistId: 'y', index: 3 })).toEqual({ 1: { playlistId: 'y', index: 3 } });
+  });
+
+  it('forgets a move once the entry is back in the run’s playlist', () => {
+    const once = withMovedOut(undefined, 'run', 1, { playlistId: 'x', index: 0 });
+    expect(withMovedOut(once, 'run', 1, { playlistId: 'run', index: 0 })).toEqual({});
   });
 });
