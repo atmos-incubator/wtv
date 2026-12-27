@@ -15,6 +15,9 @@
  * in every playlist, with Restore; any entry can be pruned from here too (🗑). The text
  * itself never changes. The Pruned playlist, last in the sidebar, is all of them, made
  * from the pruned entries whenever they change (read-only).
+ *
+ * Private, on each of your playlists, hides it from the page API (lib/api/privacy.ts). It's
+ * saved as it's ticked, apart from the text's unsaved edits.
  */
 import './style.css';
 import { browser } from 'wxt/browser';
@@ -76,6 +79,7 @@ import {
   loadPlaylistStore,
   savePlaylist,
   savePlaylistStore,
+  setPlaylistPrivate,
   type StoredPlaylist,
 } from '../../lib/playlist/store';
 import { parseSettings } from '../../lib/settings';
@@ -108,6 +112,7 @@ const dirtyNote = $('dirty');
 const statusLine = $('status');
 const problemsList = $<HTMLUListElement>('problems');
 const entriesList = $<HTMLOListElement>('entries');
+const privateBox = $<HTMLInputElement>('private');
 const tvBox = $<HTMLInputElement>('tv');
 const shuffleBox = $<HTMLInputElement>('shuffle');
 const loopBox = $<HTMLInputElement>('loop');
@@ -131,6 +136,7 @@ interface PrunedView {
 type AnyPlaylist = StoredPlaylist | BuiltinPlaylist | PrunedView;
 const isBuiltin = (p: AnyPlaylist | null): p is BuiltinPlaylist => p !== null && 'builtin' in p;
 const isPrunedView = (p: AnyPlaylist | null): p is PrunedView => p?.id === PRUNED_PLAYLIST_ID;
+const isPrivate = (p: AnyPlaylist | null): boolean => p !== null && 'private' in p && p.private === true;
 /** A built-in or the Pruned playlist: no Save, Delete or edits. */
 const isReadOnly = (p: AnyPlaylist | null): boolean => isBuiltin(p) || isPrunedView(p);
 
@@ -234,7 +240,7 @@ function playlistItem(p: AnyPlaylist): HTMLLIElement {
   b.append(
     cover({ id: p.id, name: p.name, tiles, placeholder: isBuiltin(p) ? p.cover : null, hoverTarget: b }),
     el('span', 'name', p.name),
-    el('span', 'count', entriesText(n)),
+    el('span', 'count', `${entriesText(n)}${isPrivate(p) ? ' · Private' : ''}`),
   );
   // Added since you last opened it here (not counted while it's open).
   const added = isReadOnly(p) || p.id === currentId ? 0 : newEntries(seen[p.id], entries.map((e) => e.url)).size;
@@ -503,7 +509,8 @@ function renderEditor(): void {
   builtinNote.textContent = isPrunedView(p)
     ? 'Every entry you pruned, from any playlist: they’re skipped everywhere else. Play this to review them; Restore (or the 🗑 over a playing entry) brings one back.'
     : 'Built in: read-only, and updated with Wtv. Duplicate it to make your own copy to edit.';
-  $('save').hidden = $('delete').hidden = readOnly;
+  $('save').hidden = $('delete').hidden = $('private-label').hidden = readOnly;
+  privateBox.checked = isPrivate(p);
   setDirty(false);
   setStatus('');
   renderPreview();
@@ -561,7 +568,7 @@ $('duplicate').addEventListener('click', () => {
   if (!p) return;
   if (dirty && !confirm('Duplicate the saved version? Your unsaved changes stay unsaved here.')) return;
   void (async () => {
-    const copy = await savePlaylist(local, { name: isBuiltin(p) ? p.name : `${p.name} copy`, text: p.text });
+    const copy = await savePlaylist(local, { name: isBuiltin(p) ? p.name : `${p.name} copy`, text: p.text, private: isPrivate(p) });
     setDirty(false);
     await refresh();
     await select(copy.id);
@@ -680,6 +687,20 @@ $('new').addEventListener('click', () => {
 
 $('save').addEventListener('click', () => {
   void save().then((p) => p && setStatus('Saved.'));
+});
+
+privateBox.addEventListener('change', () => {
+  const p = current();
+  if (!p || isReadOnly(p)) return;
+  const on = privateBox.checked;
+  void (async () => {
+    await setPlaylistPrivate(local, p.id, on);
+    await refresh();
+    setStatus(on ? 'Private: hidden from pages that control Wtv.' : 'Not private: pages that control Wtv can see and play it.');
+  })().catch((err: unknown) => {
+    privateBox.checked = isPrivate(current());
+    setStatus(`Couldn’t change it: ${String(err)}`, true);
+  });
 });
 
 $('play').addEventListener('click', () => void playFrom(null));
@@ -801,6 +822,7 @@ browser.storage.onChanged.addListener((changes, area) => {
   if (dirty) carryVolumeChange(changes[KEYS.playlists]!);
   void (async () => {
     await refresh();
+    privateBox.checked = isPrivate(current());
     if (dirty) return;
     // Only reload the editor if the stored copy really differs (our own saves land here
     // too, and reloading would lose the cursor position).

@@ -31,7 +31,7 @@ export type ApiResult = { ok: true; value: unknown } | { ok: false; error: strin
 
 /** What `wtv.state()` and the `state` event report about the playlist the page controls. */
 export interface ApiRunState {
-  /** null: a URL of its own (`wtv.open()`), in no playlist. */
+  /** null: a URL of its own (`wtv.open()`), in no playlist; or a private playlist (privacy.ts). */
   playlist: { id: string; name: string } | null;
   /** Position in the play order, from 0 (shuffled, that isn't the playlist's order). */
   position: number;
@@ -71,14 +71,14 @@ export interface ApiCurrent {
   /** The part that plays (`t=` / `end=`), seconds; null: from the start / to the end. */
   start: number | null;
   end: number | null;
-  /** The playlist it's in now (after a move(), the one it went to); null: a URL of its own (open()). */
+  /** The playlist it's in now (after a move(), the one it went to); null: a URL of its own (open()), or a private playlist. */
   playlist: { id: string; name: string } | null;
 }
 
 /** `wtv.move()`: the playing entry, moved to one of your playlists. */
 export interface ApiMoved {
   playlist: { id: string; name: string };
-  /** The playlist it was in; null: a URL of its own (open()). */
+  /** The playlist it was in; null: a URL of its own (open()), or a private playlist. */
   from: { id: string; name: string } | null;
   url: string;
   title: string | null;
@@ -186,7 +186,7 @@ export interface ApiAssigned {
 export interface ApiPrunedInfo {
   url: string;
   title: string | null;
-  /** The playlist it was pruned from; null: by URL. */
+  /** The playlist it was pruned from; null: by URL, or a private playlist. */
   playlist: { id: string; name: string } | null;
   /** ms since the epoch. */
   prunedAt: number;

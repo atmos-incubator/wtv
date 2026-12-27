@@ -441,6 +441,7 @@ async function render(): Promise<void> {
     toggle('Show pictures during ads', 'adOverlay', settings),
     pausePicturesRow(settings),
     toggle('Click the video to play / pause (blocks ad clicks)', 'clickShield', settings),
+    toggle('Include private playlists in the page API', 'apiPrivatePlaylists', settings),
     el('div', { className: 'actions' }, pictures, creditsButton()),
   );
 

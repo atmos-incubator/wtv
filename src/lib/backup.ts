@@ -8,7 +8,8 @@
  *
  * Import is a merge, shown to the user before anything is written:
  *   - playlists by id: new ones are added, ones with the same id are replaced (when they
- *     differ), the rest are left alone. Built-in ids are never imported.
+ *     differ), the rest are left alone. Built-in ids are never imported. One that's private
+ *     here or in the backup is private after: an import never makes a playlist public.
  *   - selector overrides per site and role: the backup's win, other roles stay.
  *   - settings: the backup's replace the current ones.
  *   - pruned entries: the backup's are added; none are brought back.
@@ -84,7 +85,14 @@ export function parseBackup(raw: unknown): ParsedBackup {
     else if (p.text.length > MAX_PLAYLIST_TEXT) warnings.push(`“${p.name}”: too long, skipped.`);
     else {
       seen.add(id);
-      playlists.push({ id, name: cleanName(p.name) || 'Imported playlist', text: p.text, createdAt: p.createdAt, updatedAt: p.updatedAt });
+      playlists.push({
+        id,
+        name: cleanName(p.name) || 'Imported playlist',
+        text: p.text,
+        createdAt: p.createdAt,
+        updatedAt: p.updatedAt,
+        ...(p.private === true ? { private: true as const } : {}),
+      });
     }
   }
   if (rawPlaylists.length > MAX_PLAYLISTS) warnings.push(`Only the first ${MAX_PLAYLISTS} playlists were read.`);
@@ -126,12 +134,12 @@ export function planImport(current: WtvState, backup: Backup): ImportPlan {
   for (const p of backup.playlists) {
     const old = playlists[p.id];
     if (!old) added.push(p.name);
-    else if (old.name !== p.name || old.text !== p.text) replaced.push(old.name === p.name ? p.name : `${old.name} → ${p.name}`);
+    else if (old.name !== p.name || old.text !== p.text || (p.private && !old.private)) replaced.push(old.name === p.name ? p.name : `${old.name} → ${p.name}`);
     else {
       unchanged++;
       continue;
     }
-    playlists[p.id] = p;
+    playlists[p.id] = old?.private ? { ...p, private: true } : p;
   }
 
   const overrides: OverrideStore = { ...current.overrides };

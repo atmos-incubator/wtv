@@ -12,6 +12,8 @@ export interface StoredPlaylist {
   text: string;
   createdAt: number;
   updatedAt: number;
+  /** Hidden from the page API (src/lib/api/privacy.ts). Missing: not private. */
+  private?: true;
 }
 
 export type PlaylistStore = Record<string, StoredPlaylist>;
@@ -66,10 +68,10 @@ export async function getPlaylist(area: KVArea, id: string): Promise<StoredPlayl
   return (await loadPlaylistStore(area))[id] ?? null;
 }
 
-/** Create (no id) or update. An empty name gets "Playlist N". */
+/** Create (no id) or update. An empty name gets "Playlist N". `private` missing: as it was. */
 export async function savePlaylist(
   area: KVArea,
-  input: { id?: string; name: string; text: string },
+  input: { id?: string; name: string; text: string; private?: boolean },
   now = Date.now(),
 ): Promise<StoredPlaylist> {
   const store = await loadPlaylistStore(area);
@@ -82,10 +84,21 @@ export async function savePlaylist(
     text: input.text,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
+    ...((input.private ?? existing?.private === true) ? { private: true as const } : {}),
   };
   store[id] = saved;
   await savePlaylistStore(area, store);
   return saved;
+}
+
+/** Mark a playlist private or not, leaving the rest of it alone. */
+export async function setPlaylistPrivate(area: KVArea, id: string, on: boolean): Promise<void> {
+  const store = await loadPlaylistStore(area);
+  const existing = store[id];
+  if (!existing) throw new Error(`no playlist ${id}`);
+  const { private: _was, ...rest } = existing;
+  store[id] = on ? { ...rest, private: true } : rest;
+  await savePlaylistStore(area, store);
 }
 
 export async function deletePlaylist(area: KVArea, id: string): Promise<void> {

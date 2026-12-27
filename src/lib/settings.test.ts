@@ -16,6 +16,7 @@ describe('parseSettings', () => {
       pausePictures: false,
       pausePictureSeconds: 0,
       defaultImageFolder: '',
+      apiPrivatePlaylists: false,
     });
   });
 

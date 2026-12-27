@@ -24,6 +24,8 @@ export interface Settings {
    * top-level files; '' for none. See images/library.ts resolveImages.
    */
   defaultImageFolder: string;
+  /** The page API (`window.wtv`) sees your private playlists too (api/privacy.ts). */
+  apiPrivatePlaylists: boolean;
 }
 
 /** The on / off settings (the popup's switches). */
@@ -37,6 +39,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   pausePictures: false,
   pausePictureSeconds: 0,
   defaultImageFolder: '',
+  apiPrivatePlaylists: false,
 });
 
 /** Longest a picture over a paused show can be set to stay (an hour). */

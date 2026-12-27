@@ -92,6 +92,29 @@ describe('planImport', () => {
   });
 });
 
+describe('private playlists in backups', () => {
+  const secret = { ...pl('pl-1', 'Mine'), private: true as const };
+  const read = (playlists: WtvState['playlists']) => {
+    const parsed = parseBackup(JSON.parse(JSON.stringify(makeBackup({ ...state, playlists }))));
+    if (!parsed.ok) throw new Error(parsed.error);
+    return parsed.backup;
+  };
+
+  it('exports and restores them as private', () => {
+    const backup = read({ 'pl-1': secret });
+    expect(backup.playlists).toEqual([secret]);
+    expect(planImport({ ...state, playlists: {} }, backup).next.playlists['pl-1']).toEqual(secret);
+    const plan = planImport(state, backup);
+    expect(plan.replaced).toEqual(['Mine']);
+    expect(plan.next.playlists['pl-1']!.private).toBe(true);
+  });
+
+  it('never makes a private one public', () => {
+    const plan = planImport({ ...state, playlists: { 'pl-1': secret } }, read({ 'pl-1': pl('pl-1', 'Mine', 'https://b.com/2\n') }));
+    expect(plan.next.playlists['pl-1']).toMatchObject({ text: 'https://b.com/2\n', private: true });
+  });
+});
+
 describe('pruned entries in backups', () => {
   const entry = (url: string, prunedAt: number) => ({ url, title: null, line: url, from: null, prunedAt });
 

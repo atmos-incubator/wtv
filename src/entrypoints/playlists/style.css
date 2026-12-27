@@ -228,6 +228,10 @@ code,
   padding-bottom: 8px;
 }
 
+.private {
+  padding-bottom: 8px;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

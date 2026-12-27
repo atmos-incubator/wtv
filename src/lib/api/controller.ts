@@ -25,6 +25,9 @@
  * if there's none. All three write one at a time (`serialized`), so calls fired together can't
  * make two playlists of one name, or drop each other's URLs.
  *
+ * Private playlists (privacy.ts) don't exist here, unless the popup's setting includes them:
+ * every method gets your playlists from ownPlaylists() and names one only if it isn't hidden.
+ *
  * Pruning (playlist/prune.ts): `prune()` / `unprune()` act on the playing entry, like its
  * 🗑 (pruning it moves on), or on any URL given; `pruned()` lists them.
  *
@@ -70,7 +73,8 @@ import {
   type RunnerState,
 } from '../playlist/runner';
 import { hasSameEntry } from '../playlist/move';
-import { listPlaylists, savePlaylist } from '../playlist/store';
+import { listPlaylists, savePlaylist, type StoredPlaylist } from '../playlist/store';
+import { parseSettings } from '../settings';
 import { isEnabledUrl } from '../sites/enabled';
 import { loadOverrideStore } from '../sites/override-store';
 import { KEYS } from '../storage';
@@ -102,6 +106,7 @@ import {
   type ApiVolume,
   type WindowBounds,
 } from './messages';
+import { hiddenPlaylistIds, unlessHidden } from './privacy';
 import type { ApiMethod } from './protocol';
 import { normalizeName, resolveOwnExact, resolveOwnPlaylist, resolvePlaylist, type PlaylistRef } from './resolve';
 import { parseApiRuns, pickPlayer, runState, withoutTab, type ApiRuns } from './runs';
@@ -143,9 +148,27 @@ async function requirePlayer(controller: number): Promise<number> {
   return tab;
 }
 
+/** Your playlists that pages can't know about: the private ones, unless the setting includes them. */
+async function loadHidden(): Promise<ReadonlySet<string>> {
+  const [own, settings] = await Promise.all([listPlaylists(local()), local().get(KEYS.settings)]);
+  return hiddenPlaylistIds(own, parseSettings(settings[KEYS.settings]).apiPrivatePlaylists);
+}
+
+/** Your own playlists, as far as pages know. */
+async function ownPlaylists(): Promise<StoredPlaylist[]> {
+  const [own, hidden] = await Promise.all([listPlaylists(local()), loadHidden()]);
+  return own.filter((p) => !hidden.has(p.id));
+}
+
+/** Where an entry's line (title, options) is looked up for a page. */
+async function sourcePlaylists() {
+  const [sources, hidden] = await Promise.all([listSourcePlaylists(local()), loadHidden()]);
+  return sources.filter((p) => !hidden.has(p.id));
+}
+
 /** Your own, the built-ins, and the Pruned playlist (resolved like a built-in). */
 async function allPlaylists(): Promise<(PlaylistRef & { text: string })[]> {
-  const own = await listPlaylists(local());
+  const own = await ownPlaylists();
   const pruned = await prunedPlaylist(local());
   return [
     ...own.map((p) => ({ id: p.id, name: p.name, builtin: false, text: p.text })),
@@ -160,7 +183,7 @@ async function runStateOf(tabId: number): Promise<ApiRunState | null> {
   const summary = await runnerSummary(tabId);
   if (!summary) return null;
   const tab = await browser.tabs.get(tabId).catch(() => null);
-  return tab ? runState(summary, tabId, tab.windowId, isPruned(await loadPrunedStore(), summary.url)) : null;
+  return tab ? runState(summary, tabId, tab.windowId, isPruned(await loadPrunedStore(), summary.url), await loadHidden()) : null;
 }
 
 /** Where the page's play() / open() goes: its open player of the same kind, else a new one. */
@@ -263,10 +286,11 @@ async function current(controller: number): Promise<ApiCurrent | null> {
   const entry = tab === null ? null : await playingEntry(tab);
   if (!entry) return null;
   const key = libraryKey(entry.url);
-  const [record, name, playlist] = await Promise.all([
+  const [record, name, playlist, hidden] = await Promise.all([
     key ? getRecord(key).catch(() => null) : null,
     title(controller),
     entry.place.playlistId === OPENED_PLAYLIST_ID ? null : getAnyPlaylist(local(), entry.place.playlistId),
+    loadHidden(),
   ]);
   return {
     url: entry.url,
@@ -277,7 +301,7 @@ async function current(controller: number): Promise<ApiCurrent | null> {
     thumbnail: record?.thumbnailUrl ?? null,
     start: entry.startS,
     end: entry.endS,
-    playlist: playlist ? { id: playlist.id, name: playlist.name } : null,
+    playlist: unlessHidden(playlist && { id: playlist.id, name: playlist.name }, hidden),
   };
 }
 
@@ -370,7 +394,7 @@ async function entryToAssign(
     return { url: playing.url, title: line ? line.title : playing.title, options: line?.options ?? [] };
   }
   const at = url!;
-  const line = lineOf(findEntry(await listSourcePlaylists(local()), at)?.line ?? null);
+  const line = lineOf(findEntry(await sourcePlaylists(), at)?.line ?? null);
   if (line) return { url: line.url, title: line.title, options: line.options };
   return { url: at, title: await knownTitle(at), options: [] };
 }
@@ -386,7 +410,7 @@ async function entryToAssign(
 async function assign(controller: number, args: unknown[]): Promise<ApiAssigned> {
   const options = parseAssignOptions(args[1]);
   if (typeof options === 'string') throw new Error(`assign(): ${options}`);
-  const own = await listPlaylists(local());
+  const own = await ownPlaylists();
   const resolved = resolveOwnPlaylist(
     args[0],
     own.map((p) => ({ id: p.id, name: p.name, builtin: false })),
@@ -435,7 +459,7 @@ async function assign(controller: number, args: unknown[]): Promise<ApiAssigned>
  * It plays on. Confirmed over the player.
  */
 async function move(controller: number, args: unknown[]): Promise<ApiMoved> {
-  const own = await listPlaylists(local());
+  const own = await ownPlaylists();
   const resolved = resolveOwnPlaylist(
     args[0],
     own.map((p) => ({ id: p.id, name: p.name, builtin: false })),
@@ -457,7 +481,7 @@ async function move(controller: number, args: unknown[]): Promise<ApiMoved> {
       : `Already in ${where}${moved.removed && moved.from ? `, removed from “${moved.from.name}”` : ''}`,
     detail: moved.title ?? moved.url,
   });
-  return { ...moved, created };
+  return { ...moved, from: unlessHidden(moved.from, await loadHidden()), created };
 }
 
 /**
@@ -470,7 +494,7 @@ async function move(controller: number, args: unknown[]): Promise<ApiMoved> {
 async function add(controller: number, args: unknown[]): Promise<ApiAdded> {
   const parsed = parseAddArgs(args[0], args[1]);
   if (typeof parsed === 'string') throw new Error(parsed);
-  const own = await listPlaylists(local());
+  const own = await ownPlaylists();
   const resolved = resolveOwnExact(
     parsed.playlist,
     own.map((p) => ({ id: p.id, name: p.name, builtin: false })),
@@ -482,7 +506,7 @@ async function add(controller: number, args: unknown[]): Promise<ApiAdded> {
   }
   const target = resolved.ok ? own.find((p) => p.id === resolved.id)! : null;
 
-  const [sources, prunedStore] = await Promise.all([listSourcePlaylists(local()), loadPrunedStore()]);
+  const [sources, prunedStore] = await Promise.all([sourcePlaylists(), loadPrunedStore()]);
   const before = parsePlaylist(target?.text ?? '');
   /** The playlist's entries, then each one being added: one given twice goes in once. */
   const known = compilePlaylist(before).entries;
@@ -536,7 +560,13 @@ async function add(controller: number, args: unknown[]): Promise<ApiAdded> {
 }
 
 async function pruned(): Promise<ApiPrunedInfo[]> {
-  return prunedList(await loadPrunedStore()).map((p) => ({ url: p.url, title: p.title, playlist: p.from, prunedAt: p.prunedAt }));
+  const hidden = await loadHidden();
+  return prunedList(await loadPrunedStore()).map((p) => ({
+    url: p.url,
+    title: p.title,
+    playlist: unlessHidden(p.from, hidden),
+    prunedAt: p.prunedAt,
+  }));
 }
 
 /**
@@ -642,12 +672,12 @@ const lastSent = new Map<number, string>();
 async function pushState(store: Record<string, RunnerState>): Promise<void> {
   const runs = await loadRuns();
   if (Object.keys(runs).length === 0) return;
-  const prunedStore = await loadPrunedStore();
+  const [prunedStore, hidden] = await Promise.all([loadPrunedStore(), loadHidden()]);
   for (const [tab, apiRun] of Object.entries(runs)) {
     const tabId = Number(tab);
     const summary = summarize(store[tab]);
     const win = summary ? await browser.tabs.get(tabId).catch(() => null) : null;
-    const detail = summary && win ? runState(summary, tabId, win.windowId, isPruned(prunedStore, summary.url)) : null;
+    const detail = summary && win ? runState(summary, tabId, win.windowId, isPruned(prunedStore, summary.url), hidden) : null;
     const key = JSON.stringify(detail);
     if (lastSent.get(tabId) === key) continue;
     lastSent.set(tabId, key);

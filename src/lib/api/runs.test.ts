@@ -38,7 +38,12 @@ describe('API runs', () => {
 
   it('reports no playlist for a URL opened on its own', () => {
     const summary = { playlistId: OPENED_PLAYLIST_ID, name: 'Opened link', index: 0, entry: 0, total: 1, title: null, url: 'https://x/', detached: false, shuffle: false, loop: false, lap: 1 };
-    expect(runState(summary, 10, 5, false)).toMatchObject({ playlist: null, url: 'https://x/', total: 1 });
+    expect(runState(summary, 10, 5, false, new Set())).toMatchObject({ playlist: null, url: 'https://x/', total: 1 });
+  });
+
+  it('doesn’t name a hidden playlist', () => {
+    const summary = { playlistId: 'p', name: 'P', index: 0, entry: 0, total: 1, title: null, url: 'https://x/', detached: false, shuffle: false, loop: false, lap: 1 };
+    expect(runState(summary, 10, 5, false, new Set(['p']))).toMatchObject({ playlist: null, url: 'https://x/' });
   });
 
   it('reports the run', () => {
@@ -48,6 +53,7 @@ describe('API runs', () => {
         10,
         5,
         true,
+        new Set(['other']),
       ),
     ).toEqual({
       playlist: { id: 'p', name: 'P' },

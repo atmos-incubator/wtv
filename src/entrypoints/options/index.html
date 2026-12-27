@@ -85,6 +85,10 @@
   wtv.on('state', (s) => …);  // also window 'wtv:state'
 }</pre>
         <p class="note">
+          Playlists marked <em>Private</em> on the playlists page aren't listed and can't be played, unless
+          <em>Include private playlists in the page API</em> is on in the Wtv popup.
+        </p>
+        <p class="note">
           <code>play()</code> options: <code>index</code> (from 0), <code>shuffle</code>, <code>loop</code>,
           <code>tv</code>, <code>maximize</code> (default: on in a popup), <code>window</code> (<code>'popup'</code> or <code>'tab'</code>), <code>width</code>,
           <code>height</code>, <code>left</code>, <code>top</code>, <code>focused</code>.

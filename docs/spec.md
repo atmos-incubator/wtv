@@ -158,7 +158,7 @@ Sites will ultimately be completely dynamic. YouTube is the only bundled config 
 - **Reporting:** each frame opens a port (`wtv-ad`) to the background only while it has an ad. A port closing (ad over, navigation, unload, script invalidated) clears that frame, so a dead frame can't leave a tab muted. If the worker restarts mid-ad, frames reconnect and re-send.
 - **Background:** tab "ad showing" = any frame active (`AD` badge). "Want mute" = any active frame with `muteAds` on. Mute ownership is kept in `storage.session` to survive worker restarts; tabs we muted whose frames never come back are unmuted after a 5 s recovery grace.
 - **Ownership rules** (`src/lib/ads/mute.ts`, pure + tested): mute only an audible tab; if the user unmutes or re-mutes mid-ad, give up ownership for that ad; unmute only if still muted by *this* extension.
-- **Settings:** `muteAds` and `autoSkip` (both on by default), toggled in the popup. (Also in the popup: `adOverlay`, `clickShield`, `pausePictures`.)
+- **Settings:** `muteAds` and `autoSkip` (both on by default), toggled in the popup. (Also in the popup: `adOverlay`, `clickShield`, `pausePictures`, `apiPrivatePlaylists`.)
 
 ### Skip button
 
@@ -463,6 +463,7 @@ Another web app (yours) plays Wtv playlists in a window of their own and control
 - **Site access for the entries:** asking needs a click in one of Wtv's pages, which a page's call isn't, so `play()` never asks. It reports the origins it lacks in `missingAccess`; those entries play without end detection (use `next()`). Pressing ▶ Play on the playlists page once grants them.
 - **Autoplay:** the new window has no user gesture, so Chrome may refuse autoplay there; the usual Start prompt shows (or launch Chrome with `--autoplay-policy=no-user-gesture-required`).
 - **Who may call:** the background takes `wtv/api/call` only from the top frame of a page whose host is in `wtv.apiSites`. Beyond that it's open: any script on an allowed site can drive Wtv, by design.
+- **Private playlists** (`src/lib/api/privacy.ts`, pure + tested): **Private**, on each of your playlists on the playlists page (`StoredPlaylist.private`, saved at once; shown in the sidebar; a duplicate keeps it), hides it from the page API only. To a page it doesn't exist: not in `playlists()`, and `play()`, `assign()`, `move()` and `add()` don't find it by name or id, with the same answer as for a name nobody has (so the last three make a new playlist by that name). Titles and options aren't taken from it, and where one would be named (`state()`, `current()`, `move()`'s `from`, `pruned()`) `playlist` is null; one the viewer started can still be controlled. **Include private playlists in the page API** (popup, setting `apiPrivatePlaylists`, off by default) lifts all of that for every private playlist, leaving their switches alone. Entries pruned from a private playlist are still in `pruned()` and the Pruned playlist. Built-ins can't be private.
 
 ### Pages and posts as shows
 
@@ -569,7 +570,7 @@ Dev only, never published: a second computer (Windows) runs the current build un
 
 - Toolbar badge state: on / ad / broken. (`AD` and `!` done; an "on" state isn't, since a badge on every page would be noise. Revisit with an icon variant instead: the static TV artwork is ready for "off".)
 - Per-site enable toggle. (Done as the popup's **Enable / Disable on this site**; bundled sites use Chrome's site-access menu.)
-- **Backup / restore** (`src/lib/backup.ts`, pure + tested; playlists page sidebar). **Export everything** downloads `wtv-backup-<date>.json`: `{ format: "wtv-backup", version: 1, exportedAt, playlists, overrides, settings, pruned }` (`pruned` missing in older files: none). Not the image library (re-imported from its folder) or the media library (rebuilt by playing). **Import…** validates everything (malformed playlists, built-in ids, duplicates, bad selectors are dropped and listed), then confirms a merge before writing: playlists by id (added / replaced if different / unchanged), selector overrides per site and role (the backup's win), settings replaced, pruned entries added (none brought back). Other versions of the format are refused.
+- **Backup / restore** (`src/lib/backup.ts`, pure + tested; playlists page sidebar). **Export everything** downloads `wtv-backup-<date>.json`: `{ format: "wtv-backup", version: 1, exportedAt, playlists, overrides, settings, pruned }` (`pruned` missing in older files: none). Not the image library (re-imported from its folder) or the media library (rebuilt by playing). **Import…** validates everything (malformed playlists, built-in ids, duplicates, bad selectors are dropped and listed), then confirms a merge before writing: playlists by id (added / replaced if different / unchanged; private ones are exported with their switch, and an import never makes a private playlist public), selector overrides per site and role (the backup's win), settings replaced, pruned entries added (none brought back). Other versions of the format are refused.
 - Unit tests (Vitest) for the playlist parser, filename durations, timestamp parsing, and override merging.
 
 ---

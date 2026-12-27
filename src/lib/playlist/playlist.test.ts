@@ -17,7 +17,7 @@ import {
   parsePlaylistRequest,
   parsePostResult,
 } from './messages';
-import { addToPlaylist, deletePlaylist, getPlaylist, listPlaylists, nextPlaylistName, savePlaylist } from './store';
+import { addToPlaylist, deletePlaylist, getPlaylist, listPlaylists, nextPlaylistName, savePlaylist, setPlaylistPrivate } from './store';
 
 describe('sameEntryUrl', () => {
   const entry = 'https://www.youtube.com/watch?v=abc';
@@ -68,6 +68,21 @@ describe('playlist store', () => {
     const fresh = await addToPlaylist(area, null, 'https://b.com/x', null);
     expect(fresh).toMatchObject({ name: 'Playlist 1', text: 'https://b.com/x\n' });
     await expect(addToPlaylist(area, 'pl-missing', 'https://b.com/x', null)).rejects.toThrow();
+  });
+
+  it('keeps a playlist private through saves, until it’s switched off', async () => {
+    const area = createMemoryArea();
+    const p = await savePlaylist(area, { name: 'Mine', text: '' }, 1);
+    expect(p).not.toHaveProperty('private');
+    await setPlaylistPrivate(area, p.id, true);
+    expect(await getPlaylist(area, p.id)).toEqual({ ...p, private: true });
+    await savePlaylist(area, { id: p.id, name: 'Renamed', text: 'x' });
+    await addToPlaylist(area, p.id, 'https://a.com/1', null);
+    expect(await getPlaylist(area, p.id)).toMatchObject({ name: 'Renamed', private: true });
+    await setPlaylistPrivate(area, p.id, false);
+    expect(await getPlaylist(area, p.id)).not.toHaveProperty('private');
+    expect(await savePlaylist(area, { name: 'Copy', text: '', private: true })).toMatchObject({ private: true });
+    await expect(setPlaylistPrivate(area, 'pl-missing', true)).rejects.toThrow();
   });
 
   it('drops malformed stored records', async () => {

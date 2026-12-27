@@ -8,6 +8,7 @@
  */
 import { OPENED_PLAYLIST_ID, type RunnerSummary } from '../playlist/messages';
 import type { ApiRunState } from './messages';
+import { unlessHidden } from './privacy';
 
 export interface ApiRun {
   /** The tab of the page that started it. */
@@ -66,9 +67,16 @@ export function withoutTab(runs: ApiRuns, tabId: number): ApiRuns {
   return out;
 }
 
-export function runState(summary: RunnerSummary, tabId: number, windowId: number, pruned: boolean): ApiRunState {
+/** `hidden`: playlists the page can't know about (privacy.ts); one it's playing goes unnamed. */
+export function runState(
+  summary: RunnerSummary,
+  tabId: number,
+  windowId: number,
+  pruned: boolean,
+  hidden: ReadonlySet<string>,
+): ApiRunState {
   return {
-    playlist: summary.playlistId === OPENED_PLAYLIST_ID ? null : { id: summary.playlistId, name: summary.name },
+    playlist: summary.playlistId === OPENED_PLAYLIST_ID ? null : unlessHidden({ id: summary.playlistId, name: summary.name }, hidden),
     position: summary.index,
     index: summary.entry,
     total: summary.total,
